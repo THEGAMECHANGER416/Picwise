@@ -13,7 +13,13 @@ import { withAlpha } from '@/lib/color';
 export interface ScrollScreenProps {
   children: ReactNode;
   /** Styles for the scroll content (padding/gap). Safe-area insets are added for you. */
-  contentContainerStyle?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  /**
+   * Sticky bottom bar (e.g. the primary CTA), consumer-app style: always
+   * reachable on short screens, never floating mid-screen on tall ones.
+   * It owns the bottom safe-area inset.
+   */
+  footer?: ReactNode;
 }
 
 /** Scroll distance (dp) over which the status-bar scrim fades in. */
@@ -23,14 +29,15 @@ const SCRIM_TAIL = 20;
 
 /**
  * Full-bleed scrolling screen (edge-to-edge): content starts below the status
- * bar but scrolls *under* it and under the gesture/navigation bar, staying
- * visible there. A soft gradient scrim fades in behind the status bar once
- * content is underneath, so system icons stay legible without hiding content.
+ * bar but scrolls *under* it (and under the navigation bar when there is no
+ * footer), staying visible there. A soft gradient scrim fades in behind the
+ * status bar once content is underneath, so system icons stay legible.
  * Scroll tracking and the fade run on the UI thread.
  */
 export function ScrollScreen({
   children,
-  contentContainerStyle,
+  contentStyle,
+  footer,
 }: ScrollScreenProps) {
   const scrollY = useSharedValue(0);
 
@@ -51,17 +58,20 @@ export function ScrollScreen({
     ),
   }));
 
+  const hasFooter = footer != null;
+
   return (
     <View style={styles.root}>
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.insets}
+        contentContainerStyle={styles.scrollContent(hasFooter)}
       >
         {/* Separate view so caller padding never overrides the safe-area insets. */}
-        <View style={contentContainerStyle}>{children}</View>
+        <View style={contentStyle}>{children}</View>
       </Animated.ScrollView>
+      {hasFooter ? <View style={styles.footer}>{footer}</View> : null}
       <Animated.View style={scrimStyle} pointerEvents="none">
         <StatusBarScrim />
       </Animated.View>
@@ -78,11 +88,13 @@ function StatusBarScrim() {
   const { theme } = useUnistyles();
   const gradient = useMemo(() => {
     const bg = theme.colors.background;
+    const stops = [
+      `${withAlpha(bg, 0.8)} 0%`,
+      `${withAlpha(bg, 0.55)} 55%`,
+      `${withAlpha(bg, 0)} 100%`,
+    ];
     return {
-      backgroundImage: `linear-gradient(to bottom, ${withAlpha(
-        bg,
-        0.8,
-      )} 0%, ${withAlpha(bg, 0.55)} 55%, ${withAlpha(bg, 0)} 100%)`,
+      backgroundImage: `linear-gradient(to bottom, ${stops.join(', ')})`,
     };
   }, [theme.colors.background]);
 
@@ -91,11 +103,21 @@ function StatusBarScrim() {
 
 const styles = StyleSheet.create((theme, rt) => ({
   root: { flex: 1, backgroundColor: theme.colors.background },
-  insets: {
+  scrollContent: (hasFooter: boolean) => ({
     paddingTop: rt.insets.top,
-    paddingBottom: rt.insets.bottom,
+    paddingBottom: hasFooter ? theme.spacing.lg : rt.insets.bottom,
     paddingLeft: rt.insets.left,
     paddingRight: rt.insets.right,
+  }),
+  footer: {
+    paddingTop: theme.spacing.md,
+    paddingBottom: rt.insets.bottom + theme.spacing.md,
+    paddingLeft: rt.insets.left + theme.spacing.lg,
+    paddingRight: rt.insets.right + theme.spacing.lg,
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.border,
   },
   scrim: { height: rt.insets.top + SCRIM_TAIL },
 }));

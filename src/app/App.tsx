@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { AppErrorBoundary } from './errors/boundaries';
 import { navigationTheme } from './navigation/navigationTheme';
 import { RootNavigator } from './navigation/RootNavigator';
 import { ThemedStatusBar } from './ThemedStatusBar';
@@ -20,9 +21,11 @@ export function App() {
         <ThemedStatusBar />
         {/* Plain RN View: Unistyles can repaint it natively (third-party roots it can't). */}
         <View style={styles.background}>
-          <NavigationContainer theme={navigationTheme}>
-            <RootNavigator />
-          </NavigationContainer>
+          <AppErrorBoundary>
+            <NavigationContainer theme={navigationTheme}>
+              <RootNavigator />
+            </NavigationContainer>
+          </AppErrorBoundary>
         </View>
       </SafeAreaProvider>
     </GestureHandlerRootView>

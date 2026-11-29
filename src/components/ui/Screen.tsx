@@ -35,10 +35,13 @@ export function Screen({ children, edges = ALL_EDGES, style }: ScreenProps) {
           edges.includes('left'),
           edges.includes('right'),
         ),
-        style,
       ]}
     >
-      {children}
+      {/*
+        Caller styles go on an inner view: the root's explicit paddingLeft/Right
+        (insets) would otherwise silently override a caller's paddingHorizontal.
+      */}
+      <View style={[styles.content, style]}>{children}</View>
     </View>
   );
 }
@@ -52,4 +55,5 @@ const styles = StyleSheet.create((theme, rt) => ({
     paddingLeft: left ? rt.insets.left : 0,
     paddingRight: right ? rt.insets.right : 0,
   }),
+  content: { flex: 1 },
 }));

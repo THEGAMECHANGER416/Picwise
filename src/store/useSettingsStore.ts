@@ -10,6 +10,8 @@ interface SettingsState {
   hasCompletedOnboarding: boolean;
   setThemePreference: (preference: ThemePreference) => void;
   completeOnboarding: () => void;
+  /** Dev tooling: replay onboarding. */
+  resetOnboarding: () => void;
 }
 
 /**
@@ -25,6 +27,7 @@ export const useSettingsStore = create<SettingsState>()(
       hasCompletedOnboarding: false,
       setThemePreference: themePreference => set({ themePreference }),
       completeOnboarding: () => set({ hasCompletedOnboarding: true }),
+      resetOnboarding: () => set({ hasCompletedOnboarding: false }),
     }),
     {
       name: 'settings',
