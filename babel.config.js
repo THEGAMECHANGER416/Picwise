@@ -9,5 +9,7 @@ module.exports = {
         alias: { '@': './src' },
       },
     ],
+    // Must be listed last.
+    'react-native-worklets/plugin',
   ],
 };

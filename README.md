@@ -2,7 +2,7 @@
 
 An AI-powered image cleanup and management system for intelligent photo classification, clutter detection, and automated gallery optimization.
 
-Bare **React Native 0.88** (no Expo) · TypeScript (strict) · New Architecture + Hermes · React Navigation 7 · Zustand.
+Bare **React Native 0.88** (no Expo) · TypeScript (strict) · New Architecture + Hermes · React Navigation 7 · Unistyles 3 · Reanimated 4 · Zustand + MMKV.
 
 ---
 
@@ -22,7 +22,7 @@ Android Studio → **More Actions → SDK Manager**:
 - **SDK Tools** (tick _Show Package Details_):
   - Android SDK Build-Tools **37.0.0**
   - NDK (Side by side) **27.1.12297006**
-  - CMake (latest)
+  - CMake **3.31.6** (see _Windows: long paths_ below)
   - Android SDK Platform-Tools
 
 Versions are defined in [`android/build.gradle`](android/build.gradle). Keep them in sync when upgrading React Native.
@@ -36,6 +36,16 @@ Path        += %ANDROID_HOME%\platform-tools
 ```
 
 Open a new terminal afterwards and run `npm run doctor` to verify.
+
+### Windows: long paths (required)
+
+New Architecture C++ builds produce object-file paths longer than 260 characters. The SDK's default CMake 3.22.1 bundles ninja 1.10, which fails on them (`Filename longer than 260 characters`). Install **CMake 3.31.6** (bundles long-path-aware ninja 1.12) in SDK Manager, then create `android/local.properties` (gitignored, per machine):
+
+```properties
+cmake.dir=C\:/Users/<you>/AppData/Local/Android/Sdk/cmake/3.31.6
+```
+
+Windows long paths must also be enabled (`LongPathsEnabled=1`, usually already on). After switching CMake, delete stale `.cxx` folders (`android/app/.cxx`, `node_modules/*/android/.cxx`).
 
 ### Phone setup (one time)
 
@@ -82,18 +92,24 @@ src/
   app/            App root, providers, navigation (stack + typed routes)
   features/       One folder per feature (screens, hooks, feature stores)
     home/
-  components/     Shared, theme-aware UI primitives (Screen, Text)
-  theme/          Design tokens: colors (light/dark), spacing, radii, typography
-  store/          App-wide Zustand stores (feature state lives in features/)
-  lib/            Pure, framework-agnostic utilities
+  components/     Design system: ui/ primitives + icons.ts registry
+  theme/          Tokens (palette, light/dark themes, typography, spacing) + Unistyles config
+  store/          App-wide Zustand stores, persisted to MMKV
+  lib/            Pure utilities (storage, haptics, color)
 ```
 
 **Conventions**
 
 - Import from `src` via the `@/` alias (`import { Screen } from '@/components'`).
-- UI reads colors only through `useTheme()`, never from raw hex values.
+- **Styling:** `StyleSheet.create(theme => ...)` from `react-native-unistyles`. Never hard-code colours; use semantic tokens (`theme.colors.*`). Theme switches repaint natively, so avoid `useUnistyles()` except in tiny leaf components.
+- **Variants:** `const styled = styles.useVariants({...})`, then read from `styled` (the return value; lint-enforced).
+- **Screens:** every navigator screen renders inside `Screen` (fixed) or `ScrollScreen` (edge-to-edge scrolling).
+- **Icons:** add to `src/components/icons.ts` and import from there; the `lucide-react-native` barrel would bundle every icon (lint-enforced).
+- **Fonts:** Plus Jakarta Sans, one file per weight in `android/app/src/main/assets/fonts` (a test enforces tokens ↔ files).
 - Zustand: always subscribe with a selector (`useStore(s => s.x)`).
-- Named exports only; `StyleSheet.create` (inline styles are lint errors).
+- Named exports only; inline style literals are lint errors.
+
+**Versioning:** `package.json` `version` is the single source of truth. Gradle derives `versionName` and `versionCode` (`MAJOR*10000 + MINOR*100 + PATCH`). Bump with `npm version patch|minor|major`.
 
 ## Build notes
 

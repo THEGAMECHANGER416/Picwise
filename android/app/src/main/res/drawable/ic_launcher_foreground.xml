@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Placeholder Picwise mark: a rounded "P" with an amber spark.
+  108dp adaptive-icon canvas. Launchers mask to (at least) a 66dp CIRCLE centred
+  at (54,54), so all artwork stays within radius 33; the farthest point here is
+  ~30.5dp from centre. Splash (240dp icon, 160dp mask) uses the same 2/3 ratio.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M43,72 V36 H54 A11,11 0 0 1 54,58 H43"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M71,33 m-3.5,0 a3.5,3.5 0 1 0 7,0 a3.5,3.5 0 1 0 -7,0"
+        android:fillColor="@color/picwise_accent" />
+</vector>

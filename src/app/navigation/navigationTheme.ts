@@ -1,28 +1,29 @@
 import {
-  DarkTheme,
   DefaultTheme,
   type Theme as NavigationTheme,
 } from '@react-navigation/native';
 
-import { darkTheme, lightTheme, type Theme } from '@/theme';
+import { fonts } from '@/theme';
 
-function toNavigationTheme(theme: Theme): NavigationTheme {
-  const base = theme.dark ? DarkTheme : DefaultTheme;
-  return {
-    ...base,
-    dark: theme.dark,
-    colors: {
-      ...base.colors,
-      primary: theme.colors.primary,
-      background: theme.colors.background,
-      card: theme.colors.surface,
-      text: theme.colors.textPrimary,
-      border: theme.colors.border,
-      notification: theme.colors.danger,
-    },
-  };
-}
-
-// Precomputed so NavigationContainer receives a stable object per scheme.
-export const lightNavigationTheme = toNavigationTheme(lightTheme);
-export const darkNavigationTheme = toNavigationTheme(darkTheme);
+/**
+ * Static navigation theme. Navigation surfaces are transparent so the
+ * Unistyles-themed root view (and each `Screen`) paints the background.
+ * Because this object never changes, a theme switch does NOT re-render the
+ * navigator tree: Unistyles updates every style natively instead.
+ * Headers are rendered by our own themed components, never the native header.
+ */
+export const navigationTheme: NavigationTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    background: 'transparent',
+    card: 'transparent',
+    border: 'transparent',
+  },
+  fonts: {
+    regular: { fontFamily: fonts.medium, fontWeight: 'normal' },
+    medium: { fontFamily: fonts.medium, fontWeight: 'normal' },
+    bold: { fontFamily: fonts.bold, fontWeight: 'normal' },
+    heavy: { fontFamily: fonts.extrabold, fontWeight: 'normal' },
+  },
+};
