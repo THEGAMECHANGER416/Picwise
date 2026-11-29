@@ -49,6 +49,8 @@ describe('onboarding flow', () => {
 
       await press(app, 'Get started');
       expect(hasText(app, 'Let Picwise see your photos')).toBe(true);
+      // PhotoAccess is preloaded from Welcome; it must still offer "back".
+      expect(() => pressable(app, 'Go back')).not.toThrow();
 
       await press(app, 'Allow photo access');
       expect(hasText(app, 'Your gallery is up next')).toBe(true);

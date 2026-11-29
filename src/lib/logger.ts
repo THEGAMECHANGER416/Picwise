@@ -92,6 +92,8 @@ export const logger = {
     log('error', message, context),
   /** Persisted entries, oldest first (a copy: callers can't mutate the buffer). */
   entries: (): LogEntry[] => [...loadEntries()],
+  /** Number of persisted entries (no copy). */
+  count: (): number => loadEntries().length,
   clear: () => {
     cache = [];
     storage.remove(STORAGE_KEY);

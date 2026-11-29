@@ -26,11 +26,14 @@ export const radii = {
 export const hitTarget = 48;
 
 export const motion = {
-  duration: { fast: 120, base: 200, slow: 320 },
-  /** Reanimated `withSpring` configs. */
+  duration: { fast: 100, base: 160, slow: 240 },
+  /**
+   * Reanimated `withSpring` configs, tuned to be near-critically damped
+   * (no wobble) and to settle in ~150ms: UI should feel instant, not floaty.
+   */
   spring: {
     press: { damping: 20, stiffness: 400, mass: 0.5 },
-    snappy: { damping: 22, stiffness: 260, mass: 0.8 },
+    snappy: { damping: 32, stiffness: 500, mass: 0.6 },
   },
   pressScale: 0.97,
 } as const;

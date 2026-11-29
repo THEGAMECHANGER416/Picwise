@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
+import { usePreload } from '@/app/navigation/usePreload';
 import { EmptyState, IconButton, Screen, Wordmark } from '@/components';
 import { Images, Settings } from '@/components/icons';
 
@@ -10,6 +11,8 @@ type Props = RootStackScreenProps<'Gallery'>;
 
 /** Placeholder until checkpoint 3 (permissions + MediaStore-backed grid). */
 export function GalleryScreen({ navigation }: Props) {
+  usePreload('Settings');
+
   return (
     <Screen style={styles.screen}>
       <View style={styles.header}>

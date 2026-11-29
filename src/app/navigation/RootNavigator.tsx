@@ -8,6 +8,7 @@ import { WelcomeScreen } from '@/features/onboarding/WelcomeScreen';
 import { SettingsScreen } from '@/features/settings/SettingsScreen';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
+import { stackScreenOptions } from './transitions';
 import type { RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -31,16 +32,14 @@ export function RootNavigator() {
   );
 
   return (
-    <Stack.Navigator
-      screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-    >
+    <Stack.Navigator screenOptions={stackScreenOptions}>
       {hasCompletedOnboarding ? (
         <Stack.Group>
           <Stack.Screen name="Gallery" component={screens.Gallery} />
           <Stack.Screen name="Settings" component={screens.Settings} />
         </Stack.Group>
       ) : (
-        <Stack.Group screenOptions={{ animation: 'fade_from_bottom' }}>
+        <Stack.Group>
           <Stack.Screen name="Welcome" component={screens.Welcome} />
           <Stack.Screen name="PhotoAccess" component={screens.PhotoAccess} />
         </Stack.Group>

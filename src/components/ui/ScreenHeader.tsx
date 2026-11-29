@@ -1,6 +1,10 @@
 import React, { type ReactNode } from 'react';
 import { View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import {
+  useNavigation,
+  useNavigationState,
+  useRoute,
+} from '@react-navigation/native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { ChevronLeft } from '../icons';
@@ -11,7 +15,7 @@ export interface ScreenHeaderProps {
   /** Large title shown under the bar (consumer-app style). */
   title?: string;
   subtitle?: string;
-  /** Show a back button (defaults to true when there is a screen to go back to). */
+  /** Show a back button (defaults to true for every screen except the stack's root). */
   back?: boolean;
   /** Trailing actions (e.g. IconButtons). */
   right?: ReactNode;
@@ -29,7 +33,14 @@ export function ScreenHeader({
   right,
 }: ScreenHeaderProps) {
   const navigation = useNavigation();
-  const showBack = back ?? navigation.canGoBack();
+  const route = useRoute();
+  // Not `navigation.canGoBack()`: that's read once at render, and a preloaded
+  // screen renders before it is on the stack (it would wrongly hide "back").
+  // "Not the root screen" is stable for preloaded and pushed screens alike.
+  const isRootScreen = useNavigationState(
+    state => state.routes[0]?.key === route.key,
+  );
+  const showBack = back ?? !isRootScreen;
 
   return (
     <View style={styles.container}>

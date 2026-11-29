@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Linking, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
@@ -82,7 +83,14 @@ export function SettingsScreen(_props: Props) {
 function DeveloperSection() {
   const resetOnboarding = useSettingsStore(s => s.resetOnboarding);
   const [shouldCrash, setShouldCrash] = useState(false);
-  const [logCount, setLogCount] = useState(() => logger.entries().length);
+  const [logCount, setLogCount] = useState(logger.count);
+
+  // This screen is preloaded, so a count read at mount would go stale.
+  useFocusEffect(
+    useCallback(() => {
+      setLogCount(logger.count());
+    }, []),
+  );
 
   if (shouldCrash) {
     throw new Error('Test error triggered from Settings');

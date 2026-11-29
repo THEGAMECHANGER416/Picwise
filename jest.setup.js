@@ -1,4 +1,4 @@
-/* global jest */
+/* global jest, globalThis */
 
 // Gesture Handler native stubs.
 require('react-native-gesture-handler/jestSetup');
@@ -26,3 +26,13 @@ jest.mock('react-native-haptic-feedback', () => ({
 }));
 
 // react-native-mmkv switches to an in-memory store automatically under Jest.
+
+// The RN runtime provides requestIdleCallback; Jest's environment does not.
+if (typeof globalThis.requestIdleCallback !== 'function') {
+  globalThis.requestIdleCallback = callback =>
+    setTimeout(
+      () => callback({ didTimeout: false, timeRemaining: () => 0 }),
+      0,
+    );
+  globalThis.cancelIdleCallback = handle => clearTimeout(handle);
+}

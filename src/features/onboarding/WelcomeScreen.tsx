@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
+import { usePreload } from '@/app/navigation/usePreload';
 import { Button, ScrollScreen, Text, Wordmark } from '@/components';
 import { BadgeCheck, Copy, Smartphone } from '@/components/icons';
 
@@ -30,6 +31,8 @@ const FEATURES: readonly Feature[] = [
 type Props = RootStackScreenProps<'Welcome'>;
 
 export function WelcomeScreen({ navigation }: Props) {
+  usePreload('PhotoAccess');
+
   return (
     <ScrollScreen
       contentStyle={styles.content}
