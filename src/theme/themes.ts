@@ -34,9 +34,18 @@ export interface ColorTokens {
   dangerMuted: string;
   /** Destructive text/icon on the background. */
   dangerText: string;
+  /** Status icons on inverted surfaces (toasts), ≥3:1 in both themes. */
+  successOnInverse: string;
+  dangerOnInverse: string;
   onDanger: string;
   overlay: string;
   skeleton: string;
+  /** Photo viewer backdrop: always black so photos look their best, in either theme. */
+  media: string;
+  /** Content (icons/text) placed directly on media. */
+  onMedia: string;
+  /** Translucent control background for buttons floating over media. */
+  mediaControl: string;
 }
 
 export interface AppTheme {
@@ -63,7 +72,8 @@ export const lightTheme: AppTheme = {
     borderStrong: p.gray200,
     textPrimary: p.gray950,
     textSecondary: p.gray600,
-    textTertiary: p.gray500,
+    // gray600: ≥4.5:1 on every light surface (gray500 was ~4.2:1).
+    textTertiary: p.gray600,
     textInverse: p.white,
     primary: p.coral500,
     primaryPressed: p.coral600,
@@ -78,9 +88,14 @@ export const lightTheme: AppTheme = {
     danger: p.red600,
     dangerMuted: p.red50,
     dangerText: p.red600,
+    successOnInverse: p.green400,
+    dangerOnInverse: p.red400,
     onDanger: p.white,
     overlay: 'rgba(11, 11, 12, 0.5)',
     skeleton: p.gray100,
+    media: p.black,
+    onMedia: p.white,
+    mediaControl: 'rgba(0, 0, 0, 0.45)',
   },
   shadows: {
     // Barely-there lift; the hairline border does most of the work.
@@ -100,7 +115,8 @@ export const darkTheme: AppTheme = {
     borderStrong: p.gray700,
     textPrimary: '#F4F4F5',
     textSecondary: p.gray400,
-    textTertiary: p.gray500,
+    // gray400: ≥4.5:1 on every dark surface (gray500 was ~4.3:1).
+    textTertiary: p.gray400,
     textInverse: p.gray950,
     primary: p.coral500,
     primaryPressed: p.coral400,
@@ -115,9 +131,14 @@ export const darkTheme: AppTheme = {
     danger: p.red600,
     dangerMuted: 'rgba(240, 68, 56, 0.14)',
     dangerText: p.red400,
+    successOnInverse: p.green600,
+    dangerOnInverse: p.red600,
     onDanger: p.white,
     overlay: 'rgba(0, 0, 0, 0.6)',
     skeleton: p.gray850,
+    media: p.black,
+    onMedia: p.white,
+    mediaControl: 'rgba(0, 0, 0, 0.45)',
   },
   shadows: {
     card: '0px 0px 0px rgba(0, 0, 0, 0)',

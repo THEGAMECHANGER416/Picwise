@@ -39,7 +39,8 @@ export function SectionHeader({
       {action ? (
         <Pressable
           onPress={action.onPress}
-          hitSlop={12}
+          // 18dp label + 15dp each side = 48dp touch target.
+          hitSlop={15}
           accessibilityRole="button"
         >
           <Text variant="label" color="brand">

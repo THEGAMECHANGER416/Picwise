@@ -1,6 +1,5 @@
 import {
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
@@ -8,11 +7,11 @@ import {
 import { motion } from '@/theme';
 
 /**
- * Press-in scale feedback, run entirely on the UI thread.
- * Disabled when the OS "reduce motion" setting is on.
+ * Press-in scale feedback, run entirely on the UI thread. Reanimated
+ * animations follow the OS "reduce motion" setting by default
+ * (ReduceMotion.System), so no manual check is needed.
  */
 export function usePressScale(scaleTo: number = motion.pressScale) {
-  const reduceMotion = useReducedMotion();
   const scale = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -20,9 +19,7 @@ export function usePressScale(scaleTo: number = motion.pressScale) {
   }));
 
   const onPressIn = () => {
-    if (!reduceMotion) {
-      scale.value = withSpring(scaleTo, motion.spring.press);
-    }
+    scale.value = withSpring(scaleTo, motion.spring.press);
   };
   const onPressOut = () => {
     scale.value = withSpring(1, motion.spring.press);

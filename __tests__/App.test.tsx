@@ -41,7 +41,7 @@ describe('App', () => {
     useSettingsStore.setState({ hasCompletedOnboarding: true });
     const renderer = await renderApp();
     try {
-      expect(hasText(renderer, 'Your gallery is up next')).toBe(true);
+      expect(hasText(renderer, 'Space used')).toBe(true);
       expect(hasText(renderer, 'Clean up your gallery, the smart way')).toBe(
         false,
       );

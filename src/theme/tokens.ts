@@ -26,7 +26,8 @@ export const radii = {
 export const hitTarget = 48;
 
 export const motion = {
-  duration: { fast: 100, base: 160, slow: 240 },
+  /** ms. Short on purpose: UI should feel instant, motion only explains change. */
+  duration: { fast: 90, base: 140, slow: 200 },
   /**
    * Reanimated `withSpring` configs, tuned to be near-critically damped
    * (no wobble) and to settle in ~150ms: UI should feel instant, not floaty.

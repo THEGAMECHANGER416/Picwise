@@ -97,7 +97,9 @@ export function SegmentedControl<T extends string>({
               }
             }}
             accessibilityRole="radio"
-            accessibilityState={{ selected }}
+            accessibilityState={{ checked: selected }}
+            // 36dp visual height; the touch target is the full 48dp.
+            hitSlop={SEGMENT_HIT_SLOP}
             accessibilityLabel={option.label}
           >
             <Text variant="label" color={selected ? 'primary' : 'tertiary'}>
@@ -109,6 +111,8 @@ export function SegmentedControl<T extends string>({
     </View>
   );
 }
+
+const SEGMENT_HIT_SLOP = { top: 6, bottom: 6 } as const;
 
 const styles = StyleSheet.create(theme => ({
   track: {

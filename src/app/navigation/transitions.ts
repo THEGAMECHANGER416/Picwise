@@ -16,3 +16,11 @@ export const stackScreenOptions: NativeStackNavigationOptions = {
   headerShown: false,
   animation: 'ios_from_right',
 };
+
+/**
+ * Media viewers fade (150ms native) like system gallery apps: a photo should
+ * appear in place, not slide in as a new "page".
+ */
+export const viewerScreenOptions: NativeStackNavigationOptions = {
+  animation: 'fade',
+};

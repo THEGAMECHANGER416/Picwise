@@ -23,8 +23,8 @@ function loadEntries(): LogEntry[] {
   if (cache) {
     return cache;
   }
-  const raw = storage.getString(STORAGE_KEY);
   try {
+    const raw = storage.getString(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     cache = Array.isArray(parsed) ? (parsed as LogEntry[]) : [];
   } catch {
@@ -33,28 +33,75 @@ function loadEntries(): LogEntry[] {
   return cache;
 }
 
+/** Warn bursts are coalesced into one write; errors are written at once (a crash may follow). */
+const FLUSH_DELAY_MS = 250;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flush(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  try {
+    storage.set(STORAGE_KEY, JSON.stringify(loadEntries()));
+  } catch {
+    // Logging must never crash the app.
+  }
+}
+
 function persist(entry: LogEntry): void {
   const entries = loadEntries();
   entries.push(entry);
   if (entries.length > MAX_LOG_ENTRIES) {
     entries.splice(0, entries.length - MAX_LOG_ENTRIES);
   }
-  storage.set(STORAGE_KEY, JSON.stringify(entries));
+  if (entry.level === 'error') {
+    flush();
+  } else if (flushTimer === null) {
+    flushTimer = setTimeout(flush, FLUSH_DELAY_MS);
+  }
 }
 
-/** Errors are not JSON-serialisable; keep what's useful for debugging. */
-function serialise(context?: Record<string, unknown>) {
-  if (!context) {
-    return undefined;
+const MAX_DEPTH = 3;
+const MAX_STACK_CHARS = 2000;
+
+/**
+ * Makes a context value JSON-safe. Errors keep name/message/stack plus
+ * `code` (AppError / native rejection code) and their `cause` chain, which is
+ * usually where the real reason (the native error) lives.
+ */
+function toLoggable(value: unknown, depth = 0): unknown {
+  if (value instanceof Error) {
+    const withExtras = value as Error & { code?: unknown; cause?: unknown };
+    return {
+      name: value.name,
+      message: value.message,
+      ...(withExtras.code !== undefined && { code: withExtras.code }),
+      stack: value.stack?.slice(0, MAX_STACK_CHARS),
+      ...(withExtras.cause !== undefined &&
+        depth < MAX_DEPTH && {
+          cause: toLoggable(withExtras.cause, depth + 1),
+        }),
+    };
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (depth >= MAX_DEPTH) {
+    return '[…]';
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => toLoggable(item, depth + 1));
   }
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(context)) {
-    out[key] =
-      value instanceof Error
-        ? { name: value.name, message: value.message, stack: value.stack }
-        : value;
+  for (const [key, item] of Object.entries(value)) {
+    out[key] = toLoggable(item, depth + 1);
   }
   return out;
+}
+
+function serialise(context?: Record<string, unknown>) {
+  return context ? (toLoggable(context) as Record<string, unknown>) : undefined;
 }
 
 function log(
@@ -96,6 +143,14 @@ export const logger = {
   count: (): number => loadEntries().length,
   clear: () => {
     cache = [];
-    storage.remove(STORAGE_KEY);
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    try {
+      storage.remove(STORAGE_KEY);
+    } catch {
+      // Logging must never crash the app.
+    }
   },
 };

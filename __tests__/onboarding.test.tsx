@@ -53,7 +53,7 @@ describe('onboarding flow', () => {
       expect(() => pressable(app, 'Go back')).not.toThrow();
 
       await press(app, 'Allow photo access');
-      expect(hasText(app, 'Your gallery is up next')).toBe(true);
+      expect(hasText(app, 'Space used')).toBe(true);
 
       const persisted = JSON.parse(storage.getString('settings') ?? '{}');
       expect(persisted.state.hasCompletedOnboarding).toBe(true);

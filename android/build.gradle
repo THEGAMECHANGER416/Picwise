@@ -1,7 +1,8 @@
 buildscript {
     ext {
         buildToolsVersion = "37.0.0"
-        minSdkVersion = 24
+        // Android 11+: MediaStore trash + batch delete requests (one system dialog for N photos).
+        minSdkVersion = 30
         compileSdkVersion = 37
         targetSdkVersion = 36
         ndkVersion = "27.1.12297006"

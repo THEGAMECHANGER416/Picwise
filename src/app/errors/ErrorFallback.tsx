@@ -36,7 +36,8 @@ export function ErrorFallback({
         Something went wrong
       </Text>
       <Text variant="body" color="secondary" align="center">
-        {appError.userMessage} Your photos are safe: nothing was changed.
+        {appError.userMessage} Picwise never deletes anything without your
+        confirmation.
       </Text>
       {__DEV__ ? (
         <Text variant="caption" color="tertiary" align="center" selectable>

@@ -1,14 +1,14 @@
-import React, { type ReactNode, useMemo } from 'react';
+import React, { type ReactNode } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
 import Animated, {
   interpolate,
   useAnimatedScrollHandler,
-  useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
 } from 'react-native-reanimated';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { StyleSheet } from 'react-native-unistyles';
 
-import { withAlpha } from '@/lib/color';
+import { StatusBarScrim } from './StatusBarScrim';
 
 export interface ScrollScreenProps {
   children: ReactNode;
@@ -24,8 +24,6 @@ export interface ScrollScreenProps {
 
 /** Scroll distance (dp) over which the status-bar scrim fades in. */
 const SCRIM_FADE_DISTANCE = 24;
-/** How far below the status bar the gradient keeps fading out. */
-const SCRIM_TAIL = 20;
 
 /**
  * Full-bleed scrolling screen (edge-to-edge): content starts below the status
@@ -45,18 +43,9 @@ export function ScrollScreen({
     scrollY.value = event.contentOffset.y;
   });
 
-  const scrimStyle = useAnimatedStyle(() => ({
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    opacity: interpolate(
-      scrollY.value,
-      [0, SCRIM_FADE_DISTANCE],
-      [0, 1],
-      'clamp',
-    ),
-  }));
+  const scrimProgress = useDerivedValue(() =>
+    interpolate(scrollY.value, [0, SCRIM_FADE_DISTANCE], [0, 1], 'clamp'),
+  );
 
   const hasFooter = footer != null;
 
@@ -72,33 +61,9 @@ export function ScrollScreen({
         <View style={contentStyle}>{children}</View>
       </Animated.ScrollView>
       {hasFooter ? <View style={styles.footer}>{footer}</View> : null}
-      <Animated.View style={scrimStyle} pointerEvents="none">
-        <StatusBarScrim />
-      </Animated.View>
+      <StatusBarScrim progress={scrimProgress} />
     </View>
   );
-}
-
-/**
- * Gradient from the background colour (translucent) to fully transparent.
- * Leaf subscriber: only this re-renders on theme change (gradient strings
- * are built in JS from the theme colour).
- */
-function StatusBarScrim() {
-  const { theme } = useUnistyles();
-  const gradient = useMemo(() => {
-    const bg = theme.colors.background;
-    const stops = [
-      `${withAlpha(bg, 0.8)} 0%`,
-      `${withAlpha(bg, 0.55)} 55%`,
-      `${withAlpha(bg, 0)} 100%`,
-    ];
-    return {
-      backgroundImage: `linear-gradient(to bottom, ${stops.join(', ')})`,
-    };
-  }, [theme.colors.background]);
-
-  return <View style={[styles.scrim, gradient]} />;
 }
 
 const styles = StyleSheet.create((theme, rt) => ({
@@ -119,5 +84,4 @@ const styles = StyleSheet.create((theme, rt) => ({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.colors.border,
   },
-  scrim: { height: rt.insets.top + SCRIM_TAIL },
 }));

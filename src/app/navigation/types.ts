@@ -6,6 +6,8 @@ export type RootStackParamList = {
   PhotoAccess: undefined;
   // Main
   Gallery: undefined;
+  /** Opens at this photo; the viewer pages through the shared gallery list. */
+  PhotoViewer: { photoId: string };
   Settings: undefined;
 };
 

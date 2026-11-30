@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -11,26 +11,20 @@ import {
   Info,
   Lock,
   RotateCcw,
-  ShieldCheck,
   SunMoon,
   Trash2,
 } from '@/components/icons';
+import { getAppInfo } from '@/lib/appInfo';
 import { logger } from '@/lib/logger';
-import { appVersion } from '@/lib/version';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
+import { PhotoAccessRow } from './PhotoAccessRow';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 type Props = RootStackScreenProps<'Settings'>;
 
-/** `openSettings` rejects on some OEM ROMs; never leave that unhandled. */
-function openAppSettings() {
-  Linking.openSettings().catch((error: unknown) =>
-    logger.warn('Could not open app settings', { error }),
-  );
-}
-
 export function SettingsScreen(_props: Props) {
+  const appInfo = getAppInfo();
   return (
     <ScrollScreen contentStyle={styles.content}>
       <ScreenHeader title="Settings" />
@@ -58,19 +52,14 @@ export function SettingsScreen(_props: Props) {
           title="Works offline"
           subtitle="No account or internet needed"
         />
-        <ListRow
-          icon={ShieldCheck}
-          title="Photo access"
-          subtitle="Manage in system settings"
-          onPress={openAppSettings}
-        />
+        <PhotoAccessRow />
       </ListGroup>
 
       <ListGroup title="About">
         <ListRow
           icon={Info}
           title="Version"
-          value={`${appVersion.name} (${appVersion.code})`}
+          value={`${appInfo.versionName} (${appInfo.versionCode})`}
         />
       </ListGroup>
 

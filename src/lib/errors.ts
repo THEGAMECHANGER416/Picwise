@@ -1,12 +1,17 @@
 export type AppErrorCode =
   | 'PERMISSION_DENIED'
   | 'MEDIA_QUERY_FAILED'
+  | 'DELETE_FAILED'
+  /** A system confirmation is already showing; not a user-facing failure. */
+  | 'BUSY'
   | 'NATIVE_UNAVAILABLE'
   | 'UNKNOWN';
 
 const USER_MESSAGES: Record<AppErrorCode, string> = {
   PERMISSION_DENIED: 'Picwise needs access to your photos to continue.',
   MEDIA_QUERY_FAILED: "We couldn't read your photo library. Please try again.",
+  DELETE_FAILED: "We couldn't delete those photos. Please try again.",
+  BUSY: 'Finish the request that is already open first.',
   NATIVE_UNAVAILABLE: 'This feature is not available on your device.',
   // Shown under a "Something went wrong" title, so it must not repeat it.
   UNKNOWN: 'Picwise ran into an unexpected problem.',

@@ -1,8 +1,9 @@
 import React from 'react';
-import type { LucideIcon } from 'lucide-react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import type { ColorTokens } from '@/theme';
+
+import type { LucideIcon } from '../icons';
 
 export interface IconProps {
   icon: LucideIcon;

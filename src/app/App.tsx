@@ -5,10 +5,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { ToastHost } from '@/components';
+
 import { AppErrorBoundary } from './errors/boundaries';
 import { navigationTheme } from './navigation/navigationTheme';
 import { RootNavigator } from './navigation/RootNavigator';
-import { ThemedStatusBar } from './ThemedStatusBar';
+import { ThemedSystemBars } from './ThemedSystemBars';
 
 /**
  * Nothing here subscribes to the theme: theme switches are applied natively by
@@ -18,7 +20,7 @@ export function App() {
   return (
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>
-        <ThemedStatusBar />
+        <ThemedSystemBars />
         {/* Plain RN View: Unistyles can repaint it natively (third-party roots it can't). */}
         <View style={styles.background}>
           <AppErrorBoundary>
@@ -26,6 +28,8 @@ export function App() {
               <RootNavigator />
             </NavigationContainer>
           </AppErrorBoundary>
+          {/* Above all screens so a toast survives navigation (e.g. viewer → grid). */}
+          <ToastHost />
         </View>
       </SafeAreaProvider>
     </GestureHandlerRootView>

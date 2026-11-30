@@ -2,7 +2,15 @@
 
 An AI-powered image cleanup and management system for intelligent photo classification, clutter detection, and automated gallery optimization.
 
-Bare **React Native 0.88** (no Expo) · TypeScript (strict) · New Architecture + Hermes · React Navigation 7 · Unistyles 3 · Reanimated 4 · Zustand + MMKV.
+Bare **React Native 0.88** (no Expo) · TypeScript (strict) · New Architecture + Hermes · React Navigation 7 · Unistyles 3 · Reanimated 4 · Gesture Handler 3 · FlashList 2 · Zustand + MMKV.
+
+**Photo UI building blocks (use these, don't hand-roll):**
+
+- Grid & lists: `@shopify/flash-list` (cell recycling).
+- Images: `@d11/react-native-fast-image` (Glide: decodes at display size, disk cache) via the typed `CachedImage` wrapper in `src/components`.
+- Viewer paging: a horizontal, `pagingEnabled` FlashList (`PhotoPager`): virtualized, so opening the viewer costs the same however many photos are loaded. Viewer zoom: `react-native-zoom-toolkit` `ResumableZoom` per page (zoom sticks; pan only while zoomed; paging locks while zoomed). `ResumableZoom.onUpdate` runs on the UI thread and **must be a worklet**; `onTap` is plain JS.
+- System bars: `SystemBars` from `react-native-edge-to-edge` (status **and** navigation bar icons follow the in-app theme). Don't use RN's `StatusBar`.
+- Library fixes go through `patch-package` (`patches/`, documented in `patches/README.md`); patched packages are pinned to an exact version.
 
 ---
 
@@ -89,13 +97,17 @@ npm run android    # terminal 2 – build, install & launch on the connected pho
 
 ```
 src/
-  app/            App root, providers, navigation (stack + typed routes)
+  app/            App root, navigation (stack + typed routes), errors/ (boundaries, global handler)
   features/       One folder per feature (screens, hooks, feature stores)
-    home/
+    gallery/        Grid, viewer, selection, delete flow; api/ wraps the native media module
+    onboarding/     Welcome + photo access
+    permissions/    Photo permission mapping + shared access store
+    settings/
   components/     Design system: ui/ primitives + icons.ts registry
   theme/          Tokens (palette, light/dark themes, typography, spacing) + Unistyles config
-  store/          App-wide Zustand stores, persisted to MMKV
-  lib/            Pure utilities (storage, haptics, color)
+  store/          App-wide Zustand stores, persisted to MMKV (validated on load)
+  native/specs/   Codegen TurboModule specs (implemented in android/…/com/picwise/app)
+  lib/            Utilities: storage, logger, errors, format, haptics, color, appInfo
 ```
 
 **Conventions**
@@ -103,7 +115,8 @@ src/
 - Import from `src` via the `@/` alias (`import { Screen } from '@/components'`).
 - **Styling:** `StyleSheet.create(theme => ...)` from `react-native-unistyles`. Never hard-code colours; use semantic tokens (`theme.colors.*`). Theme switches repaint natively, so avoid `useUnistyles()` except in tiny leaf components.
 - **Variants:** `const styled = styles.useVariants({...})`, then read from `styled` (the return value; lint-enforced).
-- **Screens:** every navigator screen renders inside `Screen` (fixed) or `ScrollScreen` (edge-to-edge scrolling).
+- **Screens:** every navigator screen renders inside `Screen` (fixed) or `ScrollScreen` (edge-to-edge scrolling). Exception: the photo viewer, which is full-bleed black media.
+- **Errors:** anything that crosses a feature boundary is an `AppError` (`code` for logic, `userMessage` for UI). Native rejection codes are mapped only in the feature's `api/` wrapper. Log with `logger` (local-only ring buffer; nothing leaves the device).
 - **Icons:** add to `src/components/icons.ts` and import from there; the `lucide-react-native` barrel would bundle every icon (lint-enforced).
 - **Fonts:** Plus Jakarta Sans, one file per weight in `android/app/src/main/assets/fonts` (a test enforces tokens ↔ files).
 - Zustand: always subscribe with a selector (`useStore(s => s.x)`).
@@ -111,8 +124,44 @@ src/
 
 **Versioning:** `package.json` `version` is the single source of truth. Gradle derives `versionName` and `versionCode` (`MAJOR*10000 + MINOR*100 + PATCH`). Bump with `npm version patch|minor|major`.
 
+## Native modules (TurboModules)
+
+Picwise's own native code lives in the app (no separate library):
+
+| Spec (`src/native/specs/`) | Kotlin (`android/app/src/main/java/com/picwise/app/`) | Purpose                                                    |
+| -------------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
+| `NativeMediaLibrary.ts`    | `media/MediaLibraryModule.kt`                         | Paged MediaStore queries, library stats, change events     |
+| `NativeAppInfo.ts`         | `appinfo/AppInfoModule.kt`                            | `versionName` / `versionCode` / `isDebug` from BuildConfig |
+
+- Codegen runs automatically during the Android build (`codegenConfig` in `package.json`) and generates the `com.picwise.app.specs.Native*Spec` base classes the Kotlin modules extend. **Changing a spec requires a rebuild** (`npm run android`), not just a Metro reload.
+- Modules are registered in `PicwisePackage.kt` → `MainApplication.kt`.
+- App code never imports a spec directly: use the feature wrappers (e.g. `src/features/gallery/api/mediaLibrary.ts`), which map native errors to `AppError`.
+- Media queries run on a background thread and page with a keyset cursor (`DATE_ADDED desc, _ID desc`), so deep pages are as fast as the first. Order is "recently added", like the system gallery's Recents.
+- Library-change events are debounced (500 ms) with a 2 s max wait, so a long import still refreshes. Reloads re-fetch everything already loaded (never shrinking the list), reuse unchanged photo objects, wait for an active drag-select to finish, and never interleave with pagination.
+
+## Deleting photos
+
+**Minimum Android: 11 (API 30).** Scoped storage forbids deleting other apps' media directly, so Picwise uses `MediaStore.createTrashRequest` / `createDeleteRequest`: Android shows **one** system confirmation for any number of photos.
+
+- **Move to trash** (default): restorable for 30 days from the phone's _Recently deleted_, then purged by the OS.
+- **Delete permanently**: frees space immediately; can't be undone.
+- Flow (shared by grid and viewer, `useDeletePhotos`): Picwise sheet (trash vs permanent) → Android confirmation → optimistic removal from the shared gallery store + toast. MediaStore's change event then reconciles with a silent reload.
+- If a confirmation result is ever lost (e.g. a dev reload while the dialog was up), the next delete recovers instead of reporting "busy" forever.
+- Grid selection: hold a photo (400 ms, long-press haptic), then drag across visible tiles: only the tiles your finger passes over are selected (starting on a selected tile deselects instead). The list doesn't scroll during a drag; scroll first, then drag-select. Tap toggles; Android back exits selection. Selection lives in `selectionStore` and each tile subscribes to its own flag, so a drag re-renders only the tiles that change.
+
+## Photo permissions
+
+| Android       | Requested                                               | "Select photos"                                 |
+| ------------- | ------------------------------------------------------- | ----------------------------------------------- |
+| 14+ (API 34+) | `READ_MEDIA_IMAGES` + `READ_MEDIA_VISUAL_USER_SELECTED` | Supported: reported as `limited`, with a banner |
+| 13 (API 33)   | `READ_MEDIA_IMAGES`                                     | n/a                                             |
+| 11 to 12L     | `READ_EXTERNAL_STORAGE` (`maxSdkVersion=32`)            | n/a                                             |
+
+Status lives in one store (`src/features/permissions/usePhotoAccess.ts`) and is re-checked whenever the app returns to the foreground, so changes made in system Settings apply immediately. iOS has a permission mapping but no native media module yet.
+
 ## Build notes
 
+- **Network:** `INTERNET` is declared only in `android/app/src/debug/AndroidManifest.xml` (Metro). Release builds have no network permission.
 - `reactNativeArchitectures=arm64-v8a` in `android/gradle.properties` keeps dev builds fast. Widen it for release builds or x86 emulators.
 - iOS (`ios/`) is kept from the template but requires macOS/Xcode to build.
 

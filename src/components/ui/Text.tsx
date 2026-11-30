@@ -49,6 +49,7 @@ const styles = StyleSheet.create(theme => ({
         onDanger: { color: theme.colors.onDanger },
         success: { color: theme.colors.success },
         warning: { color: theme.colors.warning },
+        onMedia: { color: theme.colors.onMedia },
       },
       align: {
         auto: {},

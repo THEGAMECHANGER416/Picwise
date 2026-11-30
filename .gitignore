@@ -24,7 +24,6 @@ DerivedData
 
 # Android/IntelliJ
 #
-build/
 .idea
 .gradle
 local.properties
@@ -104,5 +103,8 @@ android/app/release/
 google-services.json
 GoogleService-Info.plist
 
-# On-device ML models (llama.rn GGUF weights are GBs; never commit them)
+# On-device ML model weights (GBs; never commit them)
 *.gguf
+
+# Local screen recordings / captures (may contain personal photos): never commit
+screen_recording/

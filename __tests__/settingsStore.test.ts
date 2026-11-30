@@ -31,3 +31,27 @@ describe('useSettingsStore', () => {
     });
   });
 });
+
+describe('sanitizeSettings', () => {
+  // Imported lazily so the store above is the one under test.
+  const { sanitizeSettings } = jest.requireActual<
+    typeof import('@/store/useSettingsStore')
+  >('@/store/useSettingsStore');
+
+  it('keeps valid values', () => {
+    expect(
+      sanitizeSettings({
+        themePreference: 'dark',
+        hasCompletedOnboarding: true,
+      }),
+    ).toEqual({ themePreference: 'dark', hasCompletedOnboarding: true });
+  });
+
+  it('drops invalid or corrupt values so defaults apply', () => {
+    expect(
+      sanitizeSettings({ themePreference: 'neon', hasCompletedOnboarding: 1 }),
+    ).toEqual({});
+    expect(sanitizeSettings(null)).toEqual({});
+    expect(sanitizeSettings('garbage')).toEqual({});
+  });
+});

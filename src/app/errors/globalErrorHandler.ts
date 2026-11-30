@@ -33,8 +33,13 @@ export function installGlobalErrorHandler(): void {
   if (errorUtils) {
     const defaultHandler = errorUtils.getGlobalHandler();
     errorUtils.setGlobalHandler((error, isFatal) => {
-      logger.error('Uncaught JS error', { error, isFatal });
-      defaultHandler(error, isFatal);
+      try {
+        logger.error('Uncaught JS error', { error, isFatal });
+      } finally {
+        // RN's own handling (redbox in dev, crash reporting in release) must
+        // run even if logging itself fails.
+        defaultHandler(error, isFatal);
+      }
     });
   }
 

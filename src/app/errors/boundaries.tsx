@@ -45,7 +45,8 @@ export function AppErrorBoundary({ children }: { children: ReactNode }) {
 export function withScreenErrorBoundary<P extends object>(
   Screen: ComponentType<P>,
 ): ComponentType<P> {
-  const name = Screen.displayName ?? Screen.name ?? 'Screen';
+  // `||`, not `??`: anonymous components have an empty-string name.
+  const name = Screen.displayName || Screen.name || 'Screen';
   const reportScreenError = reporter(name);
 
   function ScreenWithBoundary(props: P) {
