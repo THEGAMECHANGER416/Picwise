@@ -7,4 +7,16 @@
         <item name="android:windowBackground">@color/picwise_background</item>
     </style>
 
+    <!--
+      Launch theme (androidx.core:core-splashscreen). Shown until React Native
+      draws its first frame, then swapped for AppTheme by installSplashScreen().
+      The icon reuses the adaptive-icon foreground on a coral circle.
+    -->
+    <style name="Theme.Picwise.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/picwise_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/picwise_primary</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
+
 </resources>

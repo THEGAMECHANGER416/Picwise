@@ -1,0 +1,36 @@
+diff --git a/node_modules/react-native-zoom-toolkit/lib/module/components/resumable/ResumableZoom.js b/node_modules/react-native-zoom-toolkit/lib/module/components/resumable/ResumableZoom.js
+index 6388afc..3f1bb05 100644
+--- a/node_modules/react-native-zoom-toolkit/lib/module/components/resumable/ResumableZoom.js
++++ b/node_modules/react-native-zoom-toolkit/lib/module/components/resumable/ResumableZoom.js
+@@ -58,11 +58,11 @@ const ResumableZoom = props => {
+       }, userMaxScale);
+     }
+     return userMaxScale;
+-  }, [userMaxScale, childSize]);
++  });
+   useDerivedValue(() => {
+     extendedSize.width.value = extendGestures ? Math.max(rootSize.width.value, childSize.width.value) : childSize.width.value;
+     extendedSize.height.value = extendGestures ? Math.max(rootSize.height.value, childSize.height.value) : childSize.height.value;
+-  }, [extendGestures, rootSize, childSize]);
++  });
+   const boundsFn = optionalScale => {
+     'worklet';
+ 
+@@ -105,7 +105,7 @@ const ResumableZoom = props => {
+       translateY: translate.y.value,
+       scale: scale.value
+     });
+-  }, [rootSize, childSize, translate, maxScale, scale]);
++  });
+   const {
+     gesturesEnabled,
+     onTouchesDown,
+@@ -191,7 +191,7 @@ const ResumableZoom = props => {
+         scale: scale.value
+       }]
+     };
+-  }, [extendedSize, translate, scale]);
++  });
+   const getState = () => {
+     return {
+       containerSize: {

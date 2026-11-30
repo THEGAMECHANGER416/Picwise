@@ -1,0 +1,47 @@
+package com.picwise.app
+
+import com.facebook.react.BaseReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.module.model.ReactModuleInfo
+import com.facebook.react.module.model.ReactModuleInfoProvider
+import com.picwise.app.appinfo.AppInfoModule
+import com.picwise.app.media.MediaLibraryModule
+import com.picwise.app.specs.NativeAppInfoSpec
+import com.picwise.app.specs.NativeMediaLibrarySpec
+
+/**
+ * Registers Picwise's own TurboModules (specs: src/native/specs). Modules are
+ * created lazily on first JS access, not at startup.
+ *
+ * Module names come from the codegen'd spec classes: Kotlin can't read a Java
+ * superclass's static field through a subclass (`MediaLibraryModule.NAME`).
+ */
+class PicwisePackage : BaseReactPackage() {
+
+  override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
+      when (name) {
+        NativeMediaLibrarySpec.NAME -> MediaLibraryModule(reactContext)
+        NativeAppInfoSpec.NAME -> AppInfoModule(reactContext)
+        else -> null
+      }
+
+  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider {
+    mapOf(
+        NativeMediaLibrarySpec.NAME to turboModuleInfo(
+            NativeMediaLibrarySpec.NAME, MediaLibraryModule::class.java),
+        NativeAppInfoSpec.NAME to turboModuleInfo(
+            NativeAppInfoSpec.NAME, AppInfoModule::class.java),
+    )
+  }
+
+  private fun turboModuleInfo(name: String, moduleClass: Class<*>): ReactModuleInfo =
+      ReactModuleInfo(
+          name,
+          moduleClass.name,
+          /* canOverrideExistingModule */ false,
+          /* needsEagerInit */ false,
+          /* isCxxModule */ false,
+          /* isTurboModule */ true,
+      )
+}

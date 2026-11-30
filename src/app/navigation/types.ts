@@ -1,7 +1,14 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 export type RootStackParamList = {
-  Home: undefined;
+  // Onboarding
+  Welcome: undefined;
+  PhotoAccess: undefined;
+  // Main
+  Gallery: undefined;
+  /** Opens at this photo; the viewer pages through the shared gallery list. */
+  PhotoViewer: { photoId: string };
+  Settings: undefined;
 };
 
 export type RootStackScreenProps<T extends keyof RootStackParamList> =

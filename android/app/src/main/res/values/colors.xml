@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Keep in sync with lightColors.background in src/theme/colors.ts -->
-    <color name="picwise_background">#F7F8FA</color>
+    <!-- Keep in sync with lightTheme.colors.background in src/theme/themes.ts -->
+    <color name="picwise_background">#FFFFFF</color>
+    <!-- Brand coral (palette.coral500) -->
+    <color name="picwise_primary">#FF6B4A</color>
+    <color name="picwise_accent">#FFB347</color>
+    <color name="ic_launcher_background">@color/picwise_primary</color>
 </resources>
