@@ -28,6 +28,7 @@ describe('useSettingsStore', () => {
     expect(persisted.state).toEqual({
       themePreference: 'system',
       hasCompletedOnboarding: true,
+      classifierBackend: 'gpu',
     });
   });
 });
@@ -43,13 +44,22 @@ describe('sanitizeSettings', () => {
       sanitizeSettings({
         themePreference: 'dark',
         hasCompletedOnboarding: true,
+        classifierBackend: 'cpu',
       }),
-    ).toEqual({ themePreference: 'dark', hasCompletedOnboarding: true });
+    ).toEqual({
+      themePreference: 'dark',
+      hasCompletedOnboarding: true,
+      classifierBackend: 'cpu',
+    });
   });
 
   it('drops invalid or corrupt values so defaults apply', () => {
     expect(
-      sanitizeSettings({ themePreference: 'neon', hasCompletedOnboarding: 1 }),
+      sanitizeSettings({
+        themePreference: 'neon',
+        hasCompletedOnboarding: 1,
+        classifierBackend: 'npu',
+      }),
     ).toEqual({});
     expect(sanitizeSettings(null)).toEqual({});
     expect(sanitizeSettings('garbage')).toEqual({});

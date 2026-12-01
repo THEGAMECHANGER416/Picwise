@@ -51,6 +51,15 @@ export interface Spec extends TurboModule {
   trashPhotos(ids: string[]): Promise<boolean>;
   /** Permanently deletes photos after Android's confirmation dialog. */
   deletePhotos(ids: string[]): Promise<boolean>;
+  /**
+   * Decodes a photo (EXIF-rotated, long edge scaled down to `maxDimension`)
+   * into a JPEG in the app cache, for on-device analysis. Resolves its
+   * absolute path; the caller deletes it with `deleteAnalysisFile`.
+   * Rejects E_PERMISSION / E_EXPORT.
+   */
+  exportPhotoForAnalysis(id: string, maxDimension: number): Promise<string>;
+  /** Deletes a file returned by `exportPhotoForAnalysis` (other paths are ignored). */
+  deleteAnalysisFile(path: string): Promise<void>;
   /** Fires (debounced) when images are added/removed; payload is epoch ms. */
   readonly onLibraryChanged: CodegenTypes.EventEmitter<number>;
 }

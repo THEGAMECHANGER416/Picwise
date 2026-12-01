@@ -6,9 +6,16 @@ import { zustandStorage } from '@/lib/storage';
 export const THEME_PREFERENCES = ['system', 'light', 'dark'] as const;
 export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 
+/**
+ * Where the AI model runs. 'gpu' tries OpenCL first and falls back to the CPU
+ * on its own; 'cpu' never touches the GPU. Only switchable in debug builds.
+ */
+export const CLASSIFIER_BACKENDS = ['gpu', 'cpu'] as const;
+export type ClassifierBackend = (typeof CLASSIFIER_BACKENDS)[number];
+
 type PersistedSettings = Pick<
   SettingsState,
-  'themePreference' | 'hasCompletedOnboarding'
+  'themePreference' | 'hasCompletedOnboarding' | 'classifierBackend'
 >;
 
 /**
@@ -27,13 +34,21 @@ export function sanitizeSettings(raw: unknown): Partial<PersistedSettings> {
   if (typeof value.hasCompletedOnboarding === 'boolean') {
     out.hasCompletedOnboarding = value.hasCompletedOnboarding;
   }
+  if (
+    CLASSIFIER_BACKENDS.includes(value.classifierBackend as ClassifierBackend)
+  ) {
+    out.classifierBackend = value.classifierBackend as ClassifierBackend;
+  }
   return out;
 }
 
 interface SettingsState {
   themePreference: ThemePreference;
   hasCompletedOnboarding: boolean;
+  classifierBackend: ClassifierBackend;
   setThemePreference: (preference: ThemePreference) => void;
+  /** Dev tooling: compare CPU and GPU speed. */
+  setClassifierBackend: (backend: ClassifierBackend) => void;
   completeOnboarding: () => void;
   /** Dev tooling: replay onboarding. */
   resetOnboarding: () => void;
@@ -50,7 +65,9 @@ export const useSettingsStore = create<SettingsState>()(
     set => ({
       themePreference: 'system',
       hasCompletedOnboarding: false,
+      classifierBackend: 'gpu',
       setThemePreference: themePreference => set({ themePreference }),
+      setClassifierBackend: classifierBackend => set({ classifierBackend }),
       completeOnboarding: () => set({ hasCompletedOnboarding: true }),
       resetOnboarding: () => set({ hasCompletedOnboarding: false }),
     }),
@@ -61,7 +78,12 @@ export const useSettingsStore = create<SettingsState>()(
       partialize: ({
         themePreference,
         hasCompletedOnboarding,
-      }): PersistedSettings => ({ themePreference, hasCompletedOnboarding }),
+        classifierBackend,
+      }): PersistedSettings => ({
+        themePreference,
+        hasCompletedOnboarding,
+        classifierBackend,
+      }),
       // Future schema changes: transform `persisted` by `version` here.
       // Without a migrate, a version bump would silently reset onboarding.
       migrate: persisted => sanitizeSettings(persisted) as SettingsState,

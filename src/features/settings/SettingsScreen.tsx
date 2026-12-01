@@ -18,6 +18,8 @@ import { getAppInfo } from '@/lib/appInfo';
 import { logger } from '@/lib/logger';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
+import { AiModelSection } from './AiModelSection';
+import { ClassifierBackendSwitch } from './ClassifierBackendSwitch';
 import { PhotoAccessRow } from './PhotoAccessRow';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -50,10 +52,12 @@ export function SettingsScreen(_props: Props) {
         <ListRow
           icon={CloudOff}
           title="Works offline"
-          subtitle="No account or internet needed"
+          subtitle="No account needed. Internet is only used to download the AI model."
         />
         <PhotoAccessRow />
       </ListGroup>
+
+      <AiModelSection />
 
       <ListGroup title="About">
         <ListRow
@@ -87,6 +91,7 @@ function DeveloperSection() {
 
   return (
     <ListGroup title="Developer" footer="Only visible in debug builds.">
+      <ClassifierBackendSwitch />
       <ListRow
         icon={Bug}
         title="Trigger test error"

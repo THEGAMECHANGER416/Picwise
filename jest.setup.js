@@ -62,7 +62,35 @@ jest.mock('./src/native/specs/NativeMediaLibrary', () => ({
     trashPhotos: jest.fn(async () => true),
     deletePhotos: jest.fn(async () => true),
     onLibraryChanged: jest.fn(() => ({ remove: jest.fn() })),
+    exportPhotoForAnalysis: jest.fn(
+      async id => `/data/cache/analysis/photo-${id}.jpg`,
+    ),
+    deleteAnalysisFile: jest.fn(async () => undefined),
   },
+}));
+
+jest.mock('./src/native/specs/NativeModelStore', () => ({
+  __esModule: true,
+  default: {
+    getStatus: jest.fn(async () => ({
+      state: 'absent',
+      downloadedBytes: 0,
+      totalBytes: 1_302_661_472,
+      errorCode: null,
+      waitingForNetwork: false,
+      directory: null,
+    })),
+    startDownload: jest.fn(async () => undefined),
+    cancelDownload: jest.fn(async () => undefined),
+    deleteModel: jest.fn(async () => undefined),
+    isActiveNetworkMetered: jest.fn(async () => false),
+  },
+}));
+
+// llama.rn is native-only (JSI). Tests configure initLlama per case.
+jest.mock('llama.rn', () => ({
+  __esModule: true,
+  initLlama: jest.fn(),
 }));
 
 // The RN runtime provides requestIdleCallback; Jest's environment does not.
