@@ -30,7 +30,7 @@ export interface ViewerPosition {
  * Which photo the viewer shows, tracked by *id* (not index) so reloads that
  * insert photos before it, or deletes, never swap the photo under the user:
  * - the list changes (insertions, deletions) → the pager is re-aligned on the
- *   current photo, unless the user is mid-swipe;
+ *   current photo if it now sits at a different index;
  * - the photo disappears → whichever photo now sits at its position takes
  *   over (the next one, or the previous one at the end of the list);
  * - paging near the end loads the next gallery page.
@@ -74,17 +74,13 @@ export function useViewerPosition(
     }
   }, [foundIndex, current]);
 
-  // After the list changes under us, show the current photo again (the
-  // pager's own anchoring can land on a neighbour after a delete). Skipped on
-  // mount (initialIndex handles it) and while the user is swiping.
-  const mounted = useRef(false);
+  // Keep the pager on our photo when the list changes under it. It keeps its
+  // place by photo id itself, so this only acts when the two disagree (e.g.
+  // our photo was deleted and its replacement sits at another index).
   useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
-    if (currentIndex >= 0 && !pagerRef.current?.isMoving()) {
-      pagerRef.current?.jumpTo(currentIndex);
+    const pager = pagerRef.current;
+    if (pager && currentIndex >= 0 && pager.shownIndex() !== currentIndex) {
+      pager.jumpTo(currentIndex);
     }
   }, [photos, currentIndex, pagerRef]);
 

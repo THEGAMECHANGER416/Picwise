@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
-  Dimensions,
-  type LayoutChangeEvent,
-  PixelRatio,
   StyleSheet as NativeStyleSheet,
   View,
 } from 'react-native';
@@ -48,9 +45,10 @@ const SETTLE_FALLBACK_MS = 400;
  *
  * Composition:
  * - useViewerPosition: current photo by id (robust to reloads/deletes);
- * - PhotoPager: virtualized paging (FlashList), only nearby pages exist;
+ * - PhotoPager: native Android pager (swipe, zoom, swipe-up details,
+ *   swipe-down close all run natively on library code);
  * - ViewerChrome: overlay controls (tap toggles immersive mode);
- * - PhotoDetailsPanel: follows the finger on swipe-up.
+ * - PhotoDetailsPanel: opened by swipe-up or the Details button.
  *
  * Android back: details (handled by the panel) → zoom out → leave.
  */
@@ -96,50 +94,26 @@ export function PhotoViewerScreen({ navigation, route }: Props) {
     ],
   }));
 
-  // ---- page size (measured: the window can differ, e.g. split screen) -----
-  // Kept exact (never rounded): native paging snaps by the scroll view's own
-  // width, so pages must be precisely that wide or snaps drift page by page.
-  const [pageSize, setPageSize] = useState(() => {
-    const { width, height } = Dimensions.get('window');
-    return { width, height };
-  });
-  const onRootLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    const pixel = 1 / PixelRatio.get();
-    setPageSize(size =>
-      Math.abs(size.width - width) < pixel &&
-      Math.abs(size.height - height) < pixel
-        ? size
-        : { width, height },
-    );
-  }, []);
-
   // ---- zoom ----------------------------------------------------------------
+  // Only Android back needs to know (it zooms out before leaving); gestures
+  // are coordinated inside the native pager, which also starts every other
+  // photo at 1×.
   const [zoomed, setZoomed] = useState(false);
-  const zoomReset = useRef<(() => void) | null>(null);
-  const registerZoomReset = useCallback((reset: (() => void) | null) => {
-    zoomReset.current = reset;
-  }, []);
-  // A different photo always starts at 1× (this also unlocks paging after a
-  // zoomed photo is deleted).
-  const currentPhotoId = current?.id;
-  useEffect(() => {
-    setZoomed(false);
-  }, [currentPhotoId]);
   useEffect(() => {
     if (!zoomed) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      zoomReset.current?.();
+      pagerRef.current?.resetZoom();
       return true;
     });
     return () => sub.remove();
   }, [zoomed]);
 
   // ---- details panel -------------------------------------------------------
-  // Progress is driven on the UI thread (by the swipe-up or the panel's own
-  // drag); `detailsOpen` is the settled state for touches, a11y and back.
+  // Progress is driven on the UI thread (by the panel's own drag, or settled
+  // open by swipe-up / the button); `detailsOpen` is the settled state for
+  // touches, a11y and back.
   const detailsProgress = useSharedValue(0);
   const detailsHeight = useSharedValue(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -151,15 +125,6 @@ export function PhotoViewerScreen({ navigation, route }: Props) {
     detailsProgress.value = settleTo(false);
     setDetailsOpen(false);
   }, [detailsProgress]);
-  // A swipe-up interrupted by its page unmounting must not leave the panel
-  // stuck half-way (that gesture never reports an end).
-  const detailsOpenRef = useRef(detailsOpen);
-  detailsOpenRef.current = detailsOpen;
-  useEffect(() => {
-    if (!detailsOpenRef.current) {
-      detailsProgress.value = settleTo(false);
-    }
-  }, [currentPhotoId, detailsProgress]);
 
   // ---- chrome + actions ----------------------------------------------------
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -176,7 +141,7 @@ export function PhotoViewerScreen({ navigation, route }: Props) {
   }, [current, requestDelete]);
 
   return (
-    <View style={styles.root} onLayout={onRootLayout}>
+    <View style={styles.root}>
       {/* Light icons over the black backdrop; hidden in immersive mode. */}
       <SystemBars
         style="light"
@@ -189,17 +154,12 @@ export function PhotoViewerScreen({ navigation, route }: Props) {
           currentIndex={currentIndex}
           initialIndex={initialIndex}
           preloadPages={settled ? PRELOAD_PAGES : 0}
-          pageWidth={pageSize.width}
-          pageHeight={pageSize.height}
-          scrollEnabled={!zoomed}
           accessibilityHidden={detailsOpen}
           onIndexChange={onIndexChange}
           onTap={toggleChrome}
           onZoomChange={setZoomed}
-          registerZoomReset={registerZoomReset}
-          detailsProgress={detailsProgress}
-          detailsHeight={detailsHeight}
-          onDetailsSettled={setDetailsOpen}
+          onSwipeUp={openDetails}
+          onDismiss={goBack}
         />
       </Animated.View>
 

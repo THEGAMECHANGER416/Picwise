@@ -8,7 +8,7 @@ Bare **React Native 0.88** (no Expo) · TypeScript (strict) · New Architecture 
 
 - Grid & lists: `@shopify/flash-list` (cell recycling).
 - Images: `@d11/react-native-fast-image` (Glide: decodes at display size, disk cache) via the typed `CachedImage` wrapper in `src/components`.
-- Viewer paging: a horizontal, `pagingEnabled` FlashList (`PhotoPager`): virtualized, so opening the viewer costs the same however many photos are loaded. Viewer zoom: `react-native-zoom-toolkit` `ResumableZoom` per page (zoom sticks; pan only while zoomed; paging locks while zoomed). `ResumableZoom.onUpdate` runs on the UI thread and **must be a worklet**; `onTap` is plain JS.
+- Viewer: a native Android component (`PicwisePhotoViewer`, `android/.../viewer/`, spec `src/native/specs/PhotoViewerNativeComponent.ts`) wrapped by `PhotoPager`. Compose `HorizontalPager` (system fling/snap physics) + [Telephoto](https://github.com/saket/telephoto) zoomable images loaded with Glide (pinch, double-tap, pan; a zoomed pan past the edge hands off to the pager). Vertical swipes at 1× are Compose `draggable` (up: details, down: close). Don't rebuild paging or zoom in JS.
 - System bars: `SystemBars` from `react-native-edge-to-edge` (status **and** navigation bar icons follow the in-app theme). Don't use RN's `StatusBar`.
 - Library fixes go through `patch-package` (`patches/`, documented in `patches/README.md`); patched packages are pinned to an exact version.
 

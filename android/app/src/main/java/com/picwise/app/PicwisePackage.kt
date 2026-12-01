@@ -5,14 +5,17 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import com.facebook.react.uimanager.ViewManager
 import com.picwise.app.appinfo.AppInfoModule
 import com.picwise.app.media.MediaLibraryModule
 import com.picwise.app.specs.NativeAppInfoSpec
 import com.picwise.app.specs.NativeMediaLibrarySpec
+import com.picwise.app.viewer.PhotoViewerManager
 
 /**
- * Registers Picwise's own TurboModules (specs: src/native/specs). Modules are
- * created lazily on first JS access, not at startup.
+ * Registers Picwise's own TurboModules and Fabric components (specs:
+ * src/native/specs). Modules are created lazily on first JS access, not at
+ * startup.
  *
  * Module names come from the codegen'd spec classes: Kotlin can't read a Java
  * superclass's static field through a subclass (`MediaLibraryModule.NAME`).
@@ -34,6 +37,10 @@ class PicwisePackage : BaseReactPackage() {
             NativeAppInfoSpec.NAME, AppInfoModule::class.java),
     )
   }
+
+  override fun createViewManagers(
+      reactContext: ReactApplicationContext
+  ): List<ViewManager<*, *>> = listOf(PhotoViewerManager())
 
   private fun turboModuleInfo(name: String, moduleClass: Class<*>): ReactModuleInfo =
       ReactModuleInfo(

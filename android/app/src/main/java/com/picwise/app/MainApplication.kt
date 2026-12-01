@@ -14,7 +14,7 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // App-local TurboModules (autolinking only covers node_modules).
+          // App-local TurboModules + components (autolinking only covers node_modules).
           add(PicwisePackage())
         },
     )

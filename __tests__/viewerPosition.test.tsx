@@ -23,9 +23,14 @@ const photo = (id: string): Photo => ({
 });
 const list = (...ids: string[]) => ids.map(photo);
 
+// Mirrors the real pager: a jump changes the page it shows.
+let shown = 0;
 const pager = {
-  jumpTo: jest.fn(),
-  isMoving: jest.fn(() => false),
+  jumpTo: jest.fn((index: number) => {
+    shown = index;
+  }),
+  shownIndex: jest.fn(() => shown),
+  resetZoom: jest.fn(),
 };
 const pagerRef = { current: pager as PhotoPagerHandle };
 
@@ -38,6 +43,7 @@ function Harness({ photos, id }: { photos: Photo[]; id: string }) {
 let renderer: ReactTestRenderer;
 function open(photos: Photo[], id: string) {
   useGalleryStore.setState({ ...initialGalleryState, photos });
+  shown = photos.findIndex(p => p.id === id);
   act(() => {
     renderer = create(<Harness photos={photos} id={id} />);
   });
@@ -49,7 +55,6 @@ function update(photos: Photo[], id: string) {
 
 beforeEach(() => {
   pager.jumpTo.mockClear();
-  pager.isMoving.mockReturnValue(false);
 });
 afterEach(() => act(() => renderer.unmount()));
 
@@ -78,7 +83,8 @@ describe('useViewerPosition', () => {
     open(list('a', 'b', 'c'), 'b');
     update(list('a', 'c'), 'b');
     expect(latest.current?.id).toBe('c');
-    expect(pager.jumpTo).toHaveBeenLastCalledWith(1);
+    // 'c' moved into the page the pager already shows.
+    expect(pager.jumpTo).not.toHaveBeenCalled();
   });
 
   it('steps back when the last photo is deleted', () => {
@@ -87,10 +93,20 @@ describe('useViewerPosition', () => {
     expect(latest.current?.id).toBe('b');
   });
 
-  it("doesn't yank the pager while the user is swiping", () => {
-    open(list('a', 'b', 'c'), 'b');
-    pager.isMoving.mockReturnValue(true);
-    update(list('x', 'a', 'b', 'c'), 'b');
+  it('never moves the pager when more photos are appended', () => {
+    open(list('a', 'b', 'c'), 'c');
+    update(list('a', 'b', 'c', 'd', 'e'), 'c');
+    expect(latest.current?.id).toBe('c');
+    expect(pager.jumpTo).not.toHaveBeenCalled();
+  });
+
+  it("doesn't re-jump to a page the pager already shows", () => {
+    open(list('a', 'b', 'c'), 'a');
+    // The pager records its page before reporting it.
+    shown = 2;
+    act(() => latest.onIndexChange(2));
+    update(list('a', 'b', 'c', 'd'), 'a');
+    expect(latest.current?.id).toBe('c');
     expect(pager.jumpTo).not.toHaveBeenCalled();
   });
 
