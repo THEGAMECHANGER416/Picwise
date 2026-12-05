@@ -199,44 +199,58 @@ class ModelStoreModule(context: ReactApplicationContext) : NativeModelStoreSpec(
         waitingForNetwork = waitingForNetwork)
   }
 
-  /** Hashes every downloaded file, then renames them (or fails the whole download). */
+  /**
+   * Hashes every downloaded file, then renames them (or fails the whole download).
+   *
+   * Hashing runs off the models thread, so a cancel or delete can run meanwhile
+   * and remove the files being checked. The outcome is therefore only applied
+   * (on the models thread, after any such cancel) if [ids] is still the tracked
+   * download; otherwise it is dropped, so a stopped download reads as absent,
+   * not as failed.
+   */
   private fun startVerification(manifest: List<ModelFile>, ids: Map<String, Long>) {
     if (!verifying.compareAndSet(false, true)) return
+    /** Runs [outcome] on the models thread if the download wasn't stopped meanwhile. */
+    fun settle(outcome: () -> Unit) {
+      try {
+        executor.execute {
+          try {
+            if (loadDownloadIds() == ids) outcome()
+          } catch (e: Exception) {
+            fail(ids.values, E_STORAGE, 0)
+          } finally {
+            verifying.set(false)
+          }
+        }
+      } catch (_: RejectedExecutionException) {
+        verifying.set(false)
+      }
+    }
     try {
       verifier.execute {
-        try {
-          val dir = modelsDir()
-          val pending = manifest.filter { it.fileName in ids }
-          val mismatch = pending.firstOrNull { sha256(partFile(dir, it)) != it.sha256.lowercase() }
-          executor.execute {
+        val pending = manifest.filter { it.fileName in ids }
+        // The directory if every file matches its hash, else null.
+        val verifiedDir =
             try {
-              if (mismatch != null) {
-                fail(ids.values, E_CHECKSUM, 0)
-              } else {
-                pending.forEach { file ->
-                  val target = File(dir, file.fileName)
-                  target.delete()
-                  check(partFile(dir, file).renameTo(target)) { "Could not move ${file.fileName}" }
-                }
-                // The tracked .part paths no longer exist, so this only drops the records.
-                removeDownloads(ids.values)
-                clearDownloadIds()
+              modelsDir().takeIf { dir ->
+                pending.all { sha256(partFile(dir, it)) == it.sha256.lowercase() }
               }
             } catch (e: Exception) {
-              fail(ids.values, E_STORAGE, 0)
-            } finally {
-              verifying.set(false)
+              null // unreadable file: drop it and let the user retry
             }
-          }
-        } catch (e: Exception) {
-          // Unreadable file: drop it and let the user retry.
-          try {
-            executor.execute {
-              fail(ids.values, E_CHECKSUM, 0)
-              verifying.set(false)
+        settle {
+          val dir = verifiedDir
+          if (dir == null) {
+            fail(ids.values, E_CHECKSUM, 0)
+          } else {
+            pending.forEach { file ->
+              val target = File(dir, file.fileName)
+              target.delete()
+              check(partFile(dir, file).renameTo(target)) { "Could not move ${file.fileName}" }
             }
-          } catch (_: RejectedExecutionException) {
-            verifying.set(false)
+            // The tracked .part paths no longer exist, so this only drops the records.
+            removeDownloads(ids.values)
+            clearDownloadIds()
           }
         }
       }
