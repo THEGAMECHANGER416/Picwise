@@ -108,3 +108,6 @@ GoogleService-Info.plist
 
 # Local screen recordings / captures (may contain personal photos): never commit
 screen_recording/
+
+# llama.rn copies its Hexagon (NPU) libraries here on every build
+android/app/src/main/assets/ggml-hexagon/
