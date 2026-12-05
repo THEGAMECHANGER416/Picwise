@@ -1,13 +1,28 @@
 import { AppState } from 'react-native';
-import { initLlama, type LlamaContext } from 'llama.rn';
+import { type DecisionQuestions, initLlama, type LlamaContext } from 'llama.rn';
 
 import { AppError, toAppError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { storage } from '@/lib/storage';
-import type { ClassifierBackend } from '@/store/useSettingsStore';
+import type {
+  ClassifierBackend,
+  ClassifierImageSize,
+} from '@/store/useSettingsStore';
 
+import { pickKind, scoreClutter } from './clutterScore';
+import { IMAGE_SIZES } from './imageSizes';
 import type { ModelPaths } from './modelManifest';
-import { CATEGORIES, type ImageCategory, QUESTIONS } from './questions';
+import type { PhotoContext } from './photoContext';
+import {
+  type ImageKind,
+  KIND_QUESTIONS,
+  KINDS,
+  PHOTO_QUALITIES,
+  type PhotoQuality,
+  type Subtype,
+  SUBTYPE_QUESTIONS,
+  subtypesOf,
+} from './questions';
 
 /**
  * On-device photo classifier (d1-omni-600M through llama.rn). The only module
@@ -38,29 +53,33 @@ const SUPPORTED_DECISION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Upper bound of tokens one image becomes. d1-omni-600M was trained with
- * images of at most 896 tokens (tiled), so this is its own limit.
+ * Room for the text of one prompt: chat template, the photo's details
+ * (~50 tokens) and one question with its criteria (~150 tokens).
  */
-const IMAGE_MAX_TOKENS = 896;
+const TEXT_TOKENS = 512;
 
 /**
  * d1-omni-600M reads each question as its own prompt (image + that question),
  * and an encoder must see a prompt whole, in one batch. So n_batch / n_ubatch
- * must hold the largest single prompt: IMAGE_MAX_TOKENS plus one question
- * with its criteria (~200 tokens). Measured prompts were 400-720 tokens.
- * Batch size also sets the size of the compute buffers, so it is kept no
- * larger than that. A prompt that doesn't fit fails with "does not fit in
+ * must hold the largest single prompt: the image plus TEXT_TOKENS. Batch
+ * size also sets the size of the compute buffers, so a smaller image also
+ * means less memory. A prompt that doesn't fit fails with "does not fit in
  * one batch" (CLASSIFY_FAILED), never silently.
  */
-const BATCH_TOKENS = 1280;
-const CONTEXT_PARAMS = {
-  n_ctx: BATCH_TOKENS,
-  n_batch: BATCH_TOKENS,
-  n_ubatch: BATCH_TOKENS,
-  use_mmap: true,
-  use_mlock: false,
-  ctx_shift: false,
-} as const;
+function contextParams(imageSize: ClassifierImageSize) {
+  const batch = IMAGE_SIZES[imageSize].maxTokens + TEXT_TOKENS;
+  return {
+    n_ctx: batch,
+    n_batch: batch,
+    n_ubatch: batch,
+    use_mmap: true,
+    use_mlock: false,
+    ctx_shift: false,
+  } as const;
+}
+
+/** Whether the model also gets the photo's details as text (see decide). */
+const SEND_DETAILS_TO_MODEL = false;
 
 /** Offload every layer when on the GPU. */
 const ALL_LAYERS = 99;
@@ -71,25 +90,45 @@ export interface ClassifierOptions {
   paths: ModelPaths;
   /** Requested backend; 'gpu' falls back to the CPU when unavailable. */
   backend: ClassifierBackend;
+  /** Must match the size the image was exported at (IMAGE_SIZES). */
+  imageSize: ClassifierImageSize;
 }
 
 export interface Classification {
-  category: {
-    /** The most likely category. */
-    label: ImageCategory;
-    /** 0 when all options are equally likely, 1 when one has all the mass. */
-    confidence: number;
-    /** Probability per category; they sum to 1. */
-    probabilities: Record<ImageCategory, number>;
+  /** Camera photo, screenshot, graphic or document (level 1). */
+  kind: {
+    label: ImageKind;
+    /** After the file-name / album nudge; they sum to 1. */
+    probabilities: Record<ImageKind, number>;
+    /** The model's own answer, before the nudge. */
+    modelProbabilities: Record<ImageKind, number>;
   };
-  /** P(yes) for "is this clutter that can be deleted?". */
-  clutterProbability: number;
+  /** What is in it, from the options of `kind` (level 2). */
+  subtype: {
+    label: Subtype;
+    probability: number;
+    /** Every option of `kind`; they sum to 1. */
+    probabilities: Partial<Record<Subtype, number>>;
+  };
+  /** Camera photos only: how well it was taken; null for other kinds. */
+  quality: {
+    label: PhotoQuality;
+    probabilities: Record<PhotoQuality, number>;
+  } | null;
+  clutter: {
+    /** P(clutter), scored from the answers above and the photo's details. */
+    probability: number;
+    /** Why, strongest first (e.g. "Meme", "From WhatsApp", "2 years old"). */
+    reasons: string[];
+  };
   /** Tokens read, over all questions (each question re-reads the image). */
   inputTokens: number;
   /** Time spent in the model (excludes loading it). */
   durationMs: number;
   /** Where it actually ran. */
   backend: ClassifierBackend;
+  /** The image size it read. */
+  imageSize: ClassifierImageSize;
 }
 
 // ---------------------------------------------------------------- state
@@ -101,6 +140,7 @@ interface Loaded {
   requested: ClassifierBackend;
   /** What it runs on. */
   actual: ClassifierBackend;
+  imageSize: ClassifierImageSize;
 }
 
 let loaded: Loaded | null = null;
@@ -196,10 +236,15 @@ async function unload(): Promise<void> {
   }
 }
 
-function isLoadedFor({ paths, backend }: ClassifierOptions): boolean {
+function isLoadedFor({
+  paths,
+  backend,
+  imageSize,
+}: ClassifierOptions): boolean {
   return (
     loaded !== null &&
     loaded.requested === backend &&
+    loaded.imageSize === imageSize &&
     loaded.paths.model === paths.model &&
     loaded.paths.mmproj === paths.mmproj
   );
@@ -207,12 +252,12 @@ function isLoadedFor({ paths, backend }: ClassifierOptions): boolean {
 
 /** Loads the model and its vision projector, on the GPU when `gpu`. */
 async function createContext(
-  paths: ModelPaths,
+  { paths, imageSize }: ClassifierOptions,
   gpu: boolean,
 ): Promise<LlamaContext> {
   const context = await initLlama({
     model: paths.model,
-    ...CONTEXT_PARAMS,
+    ...contextParams(imageSize),
     n_gpu_layers: gpu ? ALL_LAYERS : 0,
   });
   try {
@@ -232,7 +277,7 @@ async function createContext(
       path: paths.mmproj,
       // Vision encoder on the GPU only if the model itself made it there.
       use_gpu: gpu && context.gpu,
-      image_max_tokens: IMAGE_MAX_TOKENS,
+      image_max_tokens: IMAGE_SIZES[imageSize].maxTokens,
     });
     if (!multimodal) {
       throw new Error('Vision projector failed to load');
@@ -251,16 +296,16 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
   }
   await unload();
 
-  const { paths, backend } = options;
+  const { backend, imageSize } = options;
   const startedAt = Date.now();
   let context: LlamaContext;
   try {
     if (backend === 'gpu' && gpuCrashedBefore()) {
       logger.warn('Classifier GPU crashed on an earlier run, using the CPU');
-      context = await createContext(paths, false);
+      context = await createContext(options, false);
     } else if (backend === 'gpu') {
       try {
-        context = await guardGpu(() => createContext(paths, true));
+        context = await guardGpu(() => createContext(options, true));
       } catch (error) {
         storage.remove(GPU_GUARD_KEY); // failed cleanly in JS, not a crash
         if (error instanceof UnsupportedModelError) {
@@ -269,10 +314,10 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
         logger.warn('Classifier GPU load failed, using the CPU', {
           message: toAppError(error).message,
         });
-        context = await createContext(paths, false);
+        context = await createContext(options, false);
       }
     } else {
-      context = await createContext(paths, false);
+      context = await createContext(options, false);
     }
   } catch (error) {
     throw error instanceof AppError
@@ -284,11 +329,18 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
   }
 
   const actual: ClassifierBackend = context.gpu ? 'gpu' : 'cpu';
-  loaded = { context, paths, requested: backend, actual };
+  loaded = {
+    context,
+    paths: options.paths,
+    requested: backend,
+    actual,
+    imageSize,
+  };
   logger.info('Classifier model loaded', {
     ms: Date.now() - startedAt,
     requested: backend,
     actual,
+    imageSize,
     // Why OpenCL wasn't used, when it wasn't (empty otherwise).
     reasonNoGPU: context.reasonNoGPU || undefined,
     devices: context.devices,
@@ -300,12 +352,17 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
 
 /**
  * Classifies one image file (a local path, e.g. from
- * `exportPhotoForAnalysis`). Loads the model first if needed (or reloads it
- * when the backend changed); `onPhase` reports which step is running.
- * Rejects with an AppError.
+ * `exportPhotoForAnalysis`), with the photo's details as context:
+ *   1. the kind (camera photo, screenshot, graphic, document);
+ *   2. the subtype, from the options of the kind picked in 1 (and, for a
+ *      camera photo, how well it was taken).
+ * Both stages run in one queued task, so the model can't be released between
+ * them. Loads the model first if needed (or reloads it when the backend
+ * changed); `onPhase` reports which step is running. Rejects with an AppError.
  */
 export function classifyImage(
   imagePath: string,
+  photo: PhotoContext,
   options: ClassifierOptions,
   onPhase?: (phase: ClassifyPhase) => void,
 ): Promise<Classification> {
@@ -318,34 +375,59 @@ export function classifyImage(
 
     onPhase?.('analyzing');
     const startedAt = Date.now();
-    let result;
-    const decide = () =>
-      context.decide({
-        state: null,
-        images: [imagePath],
-        questions: QUESTIONS,
-      });
-    try {
-      result = await (actual === 'gpu' ? guardGpu(decide) : decide());
-    } catch (error) {
-      storage.remove(GPU_GUARD_KEY); // a rejection is not a crash
-      throw new AppError('CLASSIFY_FAILED', {
-        message: `decide failed: ${toAppError(error).message}`,
-        cause: error,
-      });
-    }
+    const decide = async <Q extends DecisionQuestions>(questions: Q) => {
+      const run = () =>
+        context.decide({
+          // The image only. Given the file name and album as text, the model
+          // matched words ("Screenshot_…") instead of looking at the image:
+          // nearly everything came out a screenshot. The details are used by
+          // the scoring rules instead (pickKind, scoreClutter).
+          state: SEND_DETAILS_TO_MODEL ? photo.state : null,
+          images: [imagePath],
+          questions,
+        });
+      try {
+        return await (actual === 'gpu' ? guardGpu(run) : run());
+      } catch (error) {
+        storage.remove(GPU_GUARD_KEY); // a rejection is not a crash
+        throw new AppError('CLASSIFY_FAILED', {
+          message: `decide failed: ${toAppError(error).message}`,
+          cause: error,
+        });
+      }
+    };
+
+    const stage1 = await decide(KIND_QUESTIONS);
+    const modelKinds = kindProbabilities(stage1.answers);
+    const kind = pickKind(modelKinds, photo.hints);
+    const stage2 = await decide(SUBTYPE_QUESTIONS[kind.label]);
+
     const durationMs = Date.now() - startedAt;
+    const inputTokens = stage1.usage.input_tokens + stage2.usage.input_tokens;
     logger.info('Photo classified', {
+      imageSize: options.imageSize,
       ms: durationMs,
       backend: actual,
-      inputTokens: result.usage.input_tokens,
+      inputTokens,
+      // The model's raw answers, to tune the questions on real photos.
+      kind: stage1.answers.kind?.probabilities,
+      subtype: (stage2.answers as RawStage2).subtype?.probabilities,
     });
 
-    return toClassification(result.answers, {
-      inputTokens: result.usage.input_tokens,
-      durationMs,
-      backend: actual,
-    });
+    return toClassification(
+      {
+        stage1: stage1.answers,
+        stage2: stage2.answers,
+        kind,
+        photo,
+      },
+      {
+        inputTokens,
+        durationMs,
+        backend: actual,
+        imageSize: options.imageSize,
+      },
+    );
   });
 }
 
@@ -359,14 +441,17 @@ export function releaseClassifier(): Promise<void> {
 
 // -------------------------------------------------------------- mapping
 
-/** What native returns for QUESTIONS, typed loosely: it is validated below. */
-interface RawAnswers {
-  category?: {
-    choice?: string;
-    confidence?: number;
-    probabilities?: Partial<Record<string, number>>;
-  };
-  is_clutter?: { noul?: number };
+/** What native returns, typed loosely: it is validated below. */
+interface RawChoice {
+  choice?: string;
+  probabilities?: Partial<Record<string, number>>;
+}
+interface RawStage1 {
+  kind?: RawChoice;
+}
+interface RawStage2 {
+  subtype?: RawChoice;
+  quality?: RawChoice;
 }
 
 function probability(value: unknown): number {
@@ -375,28 +460,81 @@ function probability(value: unknown): number {
     : 0;
 }
 
+function unexpected(answers: unknown): AppError {
+  return new AppError('CLASSIFY_FAILED', {
+    message: `Unexpected model answer: ${JSON.stringify(answers)}`,
+  });
+}
+
+/** Stage 1's kind probabilities; throws on an answer that isn't one. */
+function kindProbabilities(answers: RawStage1): Record<ImageKind, number> {
+  const { kind } = answers;
+  if (!kind || !KINDS.some(k => k === kind.choice)) {
+    throw unexpected(answers);
+  }
+  return Object.fromEntries(
+    KINDS.map(k => [k, probability(kind.probabilities?.[k])]),
+  ) as Record<ImageKind, number>;
+}
+
+export interface RawClassification {
+  stage1: RawStage1;
+  stage2: RawStage2;
+  /** The kind picked after the nudge (stage 2 asked its subtypes). */
+  kind: ReturnType<typeof pickKind>;
+  photo: Pick<PhotoContext, 'hints' | 'ageDays'>;
+}
+
 /** Exported for tests. Validates native output instead of trusting it. */
 export function toClassification(
-  answers: RawAnswers,
-  meta: Pick<Classification, 'inputTokens' | 'durationMs' | 'backend'>,
+  raw: RawClassification,
+  meta: Pick<
+    Classification,
+    'inputTokens' | 'durationMs' | 'backend' | 'imageSize'
+  >,
 ): Classification {
-  const { category, is_clutter: clutter } = answers;
-  const label = CATEGORIES.find(c => c === category?.choice);
-  if (!category || !label || !clutter) {
-    throw new AppError('CLASSIFY_FAILED', {
-      message: `Unexpected model answer: ${JSON.stringify(answers)}`,
-    });
+  const { stage1, stage2, kind, photo } = raw;
+  const modelProbabilities = kindProbabilities(stage1);
+  const options: string[] = subtypesOf(kind.label);
+  const label = options.find(s => s === stage2.subtype?.choice);
+  const quality =
+    kind.label === 'camera photo' ? qualityOf(stage2.quality) : null;
+  if (!label || quality === undefined) {
+    throw unexpected({ ...stage1, ...stage2 });
   }
   const probabilities = Object.fromEntries(
-    CATEGORIES.map(c => [c, probability(category.probabilities?.[c])]),
-  ) as Record<ImageCategory, number>;
+    options.map(s => [s, probability(stage2.subtype?.probabilities?.[s])]),
+  ) as Partial<Record<Subtype, number>>;
+  const clutter = scoreClutter({
+    kind: kind.label,
+    subtypeProbabilities: probabilities,
+    qualityProbabilities: quality?.probabilities,
+    hints: photo.hints,
+    ageDays: photo.ageDays,
+  });
   return {
-    category: {
-      label,
-      confidence: probability(category.confidence),
+    kind: { ...kind, modelProbabilities },
+    subtype: {
+      label: label as Subtype,
+      probability: probabilities[label as Subtype] ?? 0,
       probabilities,
     },
-    clutterProbability: probability(clutter.noul),
+    quality,
+    clutter,
     ...meta,
   };
+}
+
+/** A camera photo's quality answer; undefined when it isn't a valid one. */
+function qualityOf(
+  answer: RawChoice | undefined,
+): Classification['quality'] | undefined {
+  const label = PHOTO_QUALITIES.find(q => q === answer?.choice);
+  if (!label) {
+    return undefined;
+  }
+  const probabilities = Object.fromEntries(
+    PHOTO_QUALITIES.map(q => [q, probability(answer?.probabilities?.[q])]),
+  ) as Record<PhotoQuality, number>;
+  return { label, probabilities };
 }

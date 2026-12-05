@@ -4,16 +4,25 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { Button, Text } from '@/components';
 import { RotateCcw, Sparkles } from '@/components/icons';
+import type { Photo } from '@/features/gallery/api/mediaLibrary';
 
 import type { ModelStatus } from '../api/modelFiles';
 import type { Classification } from '../classifier';
+import { CLUTTER_THRESHOLD } from '../clutterScore';
+import { IMAGE_SIZES } from '../imageSizes';
 import {
   describeProgress,
   downloadFraction,
   formatPercent,
 } from '../modelStatusText';
 import { useModelStatus } from '../modelStore';
-import { CATEGORIES, CATEGORY_LABELS, CLUTTER_THRESHOLD } from '../questions';
+import {
+  KIND_LABELS,
+  KINDS,
+  QUALITY_LABELS,
+  type Subtype,
+  SUBTYPE_LABELS,
+} from '../questions';
 import {
   type ClassificationEntry,
   useClassification,
@@ -23,7 +32,7 @@ import { ModelDownloadSheet } from './ModelDownloadSheet';
 
 export interface ClassificationSectionProps {
   /** The photo on screen; undefined while the viewer has none. */
-  photoId: string | undefined;
+  photo: Photo | undefined;
 }
 
 const PHASE_TEXT: Record<string, string> = {
@@ -36,12 +45,12 @@ const PHASE_TEXT: Record<string, string> = {
  * "AI analysis" block of the photo details panel: offers the model download,
  * runs the on-device classifier for the current photo, and shows its answers.
  */
-export function ClassificationSection({ photoId }: ClassificationSectionProps) {
+export function ClassificationSection({ photo }: ClassificationSectionProps) {
   const { status } = useModelStatus();
-  const { entry, run } = useClassification(photoId);
+  const { entry, run } = useClassification(photo);
   const [sheetVisible, setSheetVisible] = useState(false);
 
-  if (status === null || photoId === undefined) {
+  if (status === null || photo === undefined) {
     return null;
   }
 
@@ -138,8 +147,9 @@ function Body({
       ) : null}
       {status.state !== 'ready' ? (
         <Text variant="caption" color="tertiary">
-          Sorts photos into screenshots, camera photos and documents, and spots
-          clutter. Runs on your phone after a one-time download.
+          Sorts photos into camera photos, screenshots, graphics and documents,
+          says what's in them and how likely they are clutter. Runs on your
+          phone after a one-time download.
         </Text>
       ) : null}
       <Button
@@ -152,71 +162,131 @@ function Body({
   );
 }
 
+/** Subtypes shown as bars (the most likely ones); every one in dev builds. */
+const SHOWN_SUBTYPES = __DEV__ ? Infinity : 3;
+
+function ProbabilityRow({
+  label,
+  value,
+  highlighted,
+}: {
+  label: string;
+  value: number;
+  highlighted: boolean;
+}) {
+  return (
+    <View
+      style={styles.meterRow}
+      accessible
+      accessibilityLabel={`${label}: ${formatPercent(value)}`}
+    >
+      <View style={styles.meterLabel}>
+        <Text variant="caption" color="secondary">
+          {label}
+        </Text>
+        <Text variant="caption" color="tertiary" tabular>
+          {formatPercent(value)}
+        </Text>
+      </View>
+      <MeterBar value={value} tone={highlighted ? 'primary' : 'muted'} />
+    </View>
+  );
+}
+
 function ResultView({ result }: { result: Classification }) {
-  const { category, clutterProbability } = result;
-  const likelyClutter = clutterProbability >= CLUTTER_THRESHOLD;
+  const { kind, subtype, quality, clutter } = result;
+  const subtypeLabels = SUBTYPE_LABELS[kind.label] as Record<string, string>;
+  const topSubtypes = Object.keys(subtypeLabels)
+    .map(key => ({ key, value: subtype.probabilities[key as Subtype] ?? 0 }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, SHOWN_SUBTYPES);
+  const likelyClutter = clutter.probability >= CLUTTER_THRESHOLD;
+  const verdict = likelyClutter ? 'Likely clutter' : 'Worth keeping';
+  const reasons = clutter.reasons.join(' · ');
+
   return (
     <View style={styles.block}>
       <View style={styles.headline}>
-        <Text variant="heading">{CATEGORY_LABELS[category.label]}</Text>
+        <Text variant="heading" style={styles.headlineText}>
+          {KIND_LABELS[kind.label]} › {subtypeLabels[subtype.label]}
+        </Text>
         <Text variant="bodyStrong" color="secondary" tabular>
-          {formatPercent(category.probabilities[category.label])}
+          {formatPercent(subtype.probability)}
         </Text>
       </View>
-      {CATEGORIES.map(key => (
-        <View
+      {KINDS.map(key => (
+        <ProbabilityRow
           key={key}
-          style={styles.meterRow}
-          accessible
-          accessibilityLabel={`${CATEGORY_LABELS[key]}: ${formatPercent(
-            category.probabilities[key],
-          )}`}
-        >
-          <View style={styles.meterLabel}>
-            <Text variant="caption" color="secondary">
-              {CATEGORY_LABELS[key]}
-            </Text>
-            <Text variant="caption" color="tertiary" tabular>
-              {formatPercent(category.probabilities[key])}
-            </Text>
-          </View>
-          <MeterBar
-            value={category.probabilities[key]}
-            tone={key === category.label ? 'primary' : 'muted'}
-          />
-        </View>
+          label={KIND_LABELS[key]}
+          value={kind.probabilities[key]}
+          highlighted={key === kind.label}
+        />
       ))}
+      <Text variant="overline" color="tertiary" style={styles.subheading}>
+        What's in it
+      </Text>
+      {topSubtypes.map(({ key, value }) => (
+        <ProbabilityRow
+          key={key}
+          label={subtypeLabels[key]!}
+          value={value}
+          highlighted={key === subtype.label}
+        />
+      ))}
+      {quality !== null ? (
+        <Text variant="caption" color="secondary">
+          Photo quality: {QUALITY_LABELS[quality.label]}{' '}
+          {formatPercent(quality.probabilities[quality.label])}
+        </Text>
+      ) : null}
 
       <View
         style={styles.clutter}
         accessible
-        accessibilityLabel={`${
-          likelyClutter ? 'Likely clutter' : 'Worth keeping'
-        }. Clutter probability ${formatPercent(clutterProbability)}`}
+        accessibilityLabel={`${verdict}. Clutter probability ${formatPercent(
+          clutter.probability,
+        )}${reasons ? `. ${reasons}` : ''}`}
       >
         <View style={styles.meterLabel}>
           <Text
             variant="bodyStrong"
             color={likelyClutter ? 'warning' : 'success'}
           >
-            {likelyClutter ? 'Likely clutter' : 'Worth keeping'}
+            {verdict}
           </Text>
           <Text variant="caption" color="tertiary" tabular>
-            Clutter {formatPercent(clutterProbability)}
+            Clutter {formatPercent(clutter.probability)}
           </Text>
         </View>
+        {reasons ? (
+          <Text variant="caption" color="secondary">
+            {reasons}
+          </Text>
+        ) : null}
         <MeterBar
-          value={clutterProbability}
+          value={clutter.probability}
           tone={likelyClutter ? 'warning' : 'muted'}
         />
       </View>
       {__DEV__ ? (
         <Text variant="caption" color="tertiary" tabular>
-          {result.backend.toUpperCase()} · {result.durationMs} ms ·{' '}
-          {result.inputTokens} tokens
+          {result.backend.toUpperCase()} ·{' '}
+          {IMAGE_SIZES[result.imageSize].maxDimension} px · {result.durationMs}{' '}
+          ms · {result.inputTokens} tokens · model said{' '}
+          {KIND_LABELS[topKey(kind.modelProbabilities)]}{' '}
+          {formatPercent(
+            kind.modelProbabilities[topKey(kind.modelProbabilities)],
+          )}
         </Text>
       ) : null}
     </View>
+  );
+}
+
+function topKey<K extends string>(probabilities: Record<K, number>): K {
+  const keys = Object.keys(probabilities) as K[];
+  return keys.reduce((best, k) =>
+    probabilities[k] > probabilities[best] ? k : best,
   );
 }
 
@@ -231,7 +301,10 @@ const styles = StyleSheet.create(theme => ({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
+  headlineText: { flexShrink: 1 },
+  subheading: { paddingTop: theme.spacing.xs },
   meterRow: { gap: theme.spacing.xs },
   meterLabel: {
     flexDirection: 'row',

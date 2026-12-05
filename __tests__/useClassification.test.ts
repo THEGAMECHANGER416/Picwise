@@ -3,6 +3,7 @@ import {
   MAX_CACHED_RESULTS,
   useClassificationStore,
 } from '@/features/classifier/useClassification';
+import type { Photo } from '@/features/gallery/api/mediaLibrary';
 import { AppError } from '@/lib/errors';
 import NativeMediaLibrary from '@/native/specs/NativeMediaLibrary';
 
@@ -15,16 +16,48 @@ const exportPhoto = NativeMediaLibrary.exportPhotoForAnalysis as jest.Mock;
 const deleteFile = NativeMediaLibrary.deleteAnalysisFile as jest.Mock;
 
 const PATHS = { model: '/m.gguf', mmproj: '/p.gguf' };
+const photo = (id: string): Photo => ({
+  id,
+  uri: `content://media/external/images/media/${id}`,
+  width: 1080,
+  height: 2400,
+  sizeBytes: 300_000,
+  takenAt: new Date(2024, 0, 15).getTime(),
+  mimeType: 'image/png',
+  bucket: 'Screenshots',
+  name: 'Screenshot_20240115-101500.png',
+});
+
 const RESULT: classifier.Classification = {
-  category: {
-    label: 'document',
-    confidence: 0.9,
-    probabilities: { screenshot: 0.02, 'camera roll': 0.03, document: 0.95 },
+  kind: {
+    label: 'screenshot',
+    probabilities: {
+      'camera photo': 0.01,
+      screenshot: 0.97,
+      graphic: 0.01,
+      document: 0.01,
+    },
+    modelProbabilities: {
+      'camera photo': 0.1,
+      screenshot: 0.9,
+      graphic: 0,
+      document: 0,
+    },
   },
-  clutterProbability: 0.2,
+  subtype: {
+    label: 'website',
+    probability: 0.7,
+    probabilities: { website: 0.7 },
+  },
+  quality: null,
+  clutter: {
+    probability: 0.8,
+    reasons: ['Website screenshot'],
+  },
   inputTokens: 300,
   durationMs: 1200,
   backend: 'cpu',
+  imageSize: 'small',
 };
 
 const entry = (id: string) => useClassificationStore.getState().entries.get(id);
@@ -39,18 +72,26 @@ beforeEach(() => {
 describe('classification store', () => {
   it('exports, classifies, stores the result and deletes the temp file', async () => {
     const phases: string[] = [];
-    classifyImage.mockImplementation(async (_file, _paths, onPhase) => {
+    classifyImage.mockImplementation(async (_file, _photo, _paths, onPhase) => {
       onPhase('analyzing');
       phases.push(entry('7')!.phase);
       return RESULT;
     });
 
-    await useClassificationStore.getState().classify('7', PATHS);
+    await useClassificationStore.getState().classify(photo('7'), PATHS);
 
-    expect(exportPhoto).toHaveBeenCalledWith('7', 1024);
+    expect(exportPhoto).toHaveBeenCalledWith('7', 512); // 'small' by default
     expect(classifyImage).toHaveBeenCalledWith(
       '/data/cache/analysis/photo-7.jpg',
-      { paths: PATHS, backend: 'gpu' },
+      expect.objectContaining({
+        state: expect.objectContaining({
+          file_name: 'Screenshot_20240115-101500.png',
+          album: 'Screenshots',
+          taken: '2024-01-15',
+        }),
+        hints: expect.objectContaining({ screenshot: true }),
+      }),
+      { paths: PATHS, backend: 'gpu', imageSize: 'small' },
       expect.any(Function),
     );
     expect(phases).toEqual(['analyzing']);
@@ -60,7 +101,7 @@ describe('classification store', () => {
 
   it('records the error and still deletes the temp file', async () => {
     classifyImage.mockRejectedValue(new AppError('MODEL_UNAVAILABLE'));
-    await useClassificationStore.getState().classify('7', PATHS);
+    await useClassificationStore.getState().classify(photo('7'), PATHS);
     const failed = entry('7');
     expect(failed?.phase).toBe('error');
     expect(failed?.phase === 'error' && failed.error.code).toBe(
@@ -73,7 +114,7 @@ describe('classification store', () => {
     exportPhoto.mockRejectedValueOnce(
       Object.assign(new Error('decode failed'), { code: 'E_EXPORT' }),
     );
-    await useClassificationStore.getState().classify('7', PATHS);
+    await useClassificationStore.getState().classify(photo('7'), PATHS);
     const failed = entry('7');
     expect(failed?.phase === 'error' && failed.error.code).toBe(
       'CLASSIFY_FAILED',
@@ -85,8 +126,8 @@ describe('classification store', () => {
   it('ignores a second request while the photo is being classified', async () => {
     let finish!: (value: classifier.Classification) => void;
     classifyImage.mockReturnValue(new Promise(r => (finish = r)));
-    const first = useClassificationStore.getState().classify('7', PATHS);
-    await useClassificationStore.getState().classify('7', PATHS);
+    const first = useClassificationStore.getState().classify(photo('7'), PATHS);
+    await useClassificationStore.getState().classify(photo('7'), PATHS);
     finish(RESULT);
     await first;
     expect(exportPhoto).toHaveBeenCalledTimes(1);
@@ -99,7 +140,7 @@ describe('classification store', () => {
       String(1000 - i),
     );
     for (const id of ids) {
-      await useClassificationStore.getState().classify(id, PATHS);
+      await useClassificationStore.getState().classify(photo(id), PATHS);
     }
     const kept = [...useClassificationStore.getState().entries.keys()];
     expect(kept).toHaveLength(MAX_CACHED_RESULTS);

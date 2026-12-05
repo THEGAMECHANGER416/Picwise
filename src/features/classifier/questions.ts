@@ -1,56 +1,187 @@
 import type { DecisionQuestions } from 'llama.rn';
 
 /**
- * What the model is asked about every photo. `choice` answers one option with
- * a probability per option; `noul` answers P(yes).
- * Typed `as const` so `decide()` infers the exact answer shape (choice keys).
+ * What the model is asked about every photo, in two stages:
+ *   1. KIND_QUESTIONS: which of 4 kinds of image it is.
+ *   2. SUBTYPE_QUESTIONS[kind]: what is in it, from the list of that kind
+ *      (camera photos are also asked how well they were taken).
+ * Typed `as const` so `decide()` infers the exact answer shape.
+ *
+ * The model is never asked "is this clutter?": that is a judgement about the
+ * user, which a 600M model reads poorly from pixels. It is asked only what it
+ * sees, and clutter is scored from that plus the photo's details
+ * (clutterScore.ts).
  *
  * Prompting notes (d1-omni-600M):
- * - Each question is read in its own pass over the image, so every extra
- *   question costs about one more analysis. Prefer sharper wording and
- *   criteria over more questions.
- * - Concrete, visual descriptions work far better than abstract ones: the
- *   model only sees the image, not why the user took it.
- * - `noul` takes descriptions of what counts as yes and no.
+ * - It scores each option's description against the image, so the
+ *   descriptions are what it matches: concrete, visual, positive (no "not X").
+ *   choice / noul / score are all read that way; choice with named options is
+ *   the most direct, so every question here is one.
+ * - Each question is its own pass over the image: 2 passes, 3 for camera
+ *   photos.
+ * - The model sees the image only, not the file name or album: with them it
+ *   matched words like "Screenshot_…" instead of looking. The details nudge
+ *   the answers afterwards (clutterScore.ts).
+ * - No catch-all options ("other"): they fit everything about as well as the
+ *   right answer, and won.
+ * - Criteria are kept short: image + one question must fit in one batch
+ *   (TEXT_TOKENS in classifier.ts).
  */
-export const QUESTIONS = {
-  category: {
+export const KIND_QUESTIONS = {
+  kind: {
     type: 'choice',
     instructions: 'What kind of image is this?',
     criteria: {
+      'camera photo': 'A photo of the real world taken with a camera',
+      graphic:
+        'A meme, social media post, greeting, quote, poster or edited picture with text on it',
       screenshot:
-        'A screen capture from a phone or computer: app screens, chats, social media posts, web pages, maps or settings, often with status bars, buttons or other on-screen interface',
-      'camera roll':
-        'A real-world photo taken with a camera: people, pets, places, food, objects or events',
+        'A screenshot of an app, chat, website or map, with buttons, menus or a status bar',
       document:
-        'Paper or a document, photographed or captured on screen: receipts, bills, IDs, forms, letters, book or notebook pages, whiteboards or printed text',
-    },
-  },
-  is_clutter: {
-    type: 'noul',
-    instructions:
-      'Is this image clutter that the user can safely delete to free up space?',
-    criteria: {
-      yes: 'Clutter: accidental or failed shots (blurry, very dark, pocket, floor or ceiling), screenshots of short-lived information (one-time codes, delivery tracking, directions, error messages, offers), memes, forwarded images and downloaded wallpapers, or photos of things needed only briefly (parking spot, price tag, a product to compare)',
-      no: 'Worth keeping: people, pets, family and friends, travel, events and celebrations, meaningful places, artwork, and important documents such as IDs, certificates, contracts, tickets or medical records',
+        'A receipt, bill, ticket, ID card, form, page or notes: mostly text',
     },
   },
 } as const satisfies DecisionQuestions;
 
-export type ImageCategory = keyof (typeof QUESTIONS)['category']['criteria'];
+export type ImageKind = keyof (typeof KIND_QUESTIONS)['kind']['criteria'];
 
-/** Display order and labels for the category options. */
-export const CATEGORY_LABELS: Record<ImageCategory, string> = {
+/*
+ * No "other" option: the model scores every option against the image, and a
+ * catch-all like "anything else on a screen" fits every screenshot about as
+ * well as the right answer, so it won almost every time.
+ */
+export const SUBTYPE_QUESTIONS = {
+  'camera photo': {
+    subtype: {
+      type: 'choice',
+      instructions: 'What is this photo mainly of?',
+      criteria: {
+        people: 'People: a portrait, selfie or group',
+        pets: 'A pet or other animal',
+        scenery: 'A place, building, landscape or sky',
+        food: 'Food or drinks',
+        things: 'An object, product or something to remember',
+      },
+    },
+    quality: {
+      type: 'choice',
+      instructions: 'How well was this photo taken?',
+      criteria: {
+        clear: 'A clear photo, taken on purpose',
+        blurry: 'Blurry or shaky',
+        dark: 'Too dark or too bright to see much',
+        accidental:
+          'Taken by accident: inside a pocket, the floor, the ceiling or a finger over the lens',
+      },
+    },
+  },
+  screenshot: {
+    subtype: {
+      type: 'choice',
+      instructions: 'What app or page is on this screen?',
+      criteria: {
+        chat: 'Message bubbles in a chat, like WhatsApp or SMS',
+        'app screen':
+          'Buttons and settings of an app: calculator, bank, phone settings, a game',
+        website: 'A web page or article in a browser, with an address bar',
+        shopping: 'Products with prices, a cart or an order',
+        map: 'A map with roads, pins or directions',
+      },
+    },
+  },
+  graphic: {
+    subtype: {
+      type: 'choice',
+      instructions: 'What kind of picture is this?',
+      criteria: {
+        meme: 'A funny picture with a joke caption',
+        'social post':
+          'A post from Instagram, Facebook or X, with likes and comments',
+        greeting: 'Good morning, festival or birthday wishes with flowers',
+        quote: 'Words or a quote written over a plain or scenic background',
+        poster: 'A poster, flyer, ad, sale or offer',
+        art: 'A drawing, illustration, cartoon or wallpaper without text',
+      },
+    },
+  },
+  document: {
+    subtype: {
+      type: 'choice',
+      instructions: 'What kind of document is this?',
+      criteria: {
+        receipt: 'A receipt, bill, invoice or payment',
+        ticket: 'A ticket, boarding pass, booking or QR code',
+        id: 'An ID card, passport, licence or certificate',
+        notes: 'Handwriting or a whiteboard',
+        page: 'A printed page, form, letter, book page or slide',
+      },
+    },
+  },
+} as const satisfies Record<ImageKind, DecisionQuestions>;
+
+export type Subtype<K extends ImageKind = ImageKind> = K extends ImageKind
+  ? keyof (typeof SUBTYPE_QUESTIONS)[K]['subtype']['criteria']
+  : never;
+
+export type PhotoQuality =
+  keyof (typeof SUBTYPE_QUESTIONS)['camera photo']['quality']['criteria'];
+
+/** Display order and labels of the kinds. */
+export const KIND_LABELS: Record<ImageKind, string> = {
+  'camera photo': 'Camera photo',
+  graphic: 'Graphic',
   screenshot: 'Screenshot',
-  'camera roll': 'Camera photo',
   document: 'Document',
 };
 
-export const CATEGORIES = Object.keys(CATEGORY_LABELS) as ImageCategory[];
+export const KINDS = Object.keys(KIND_LABELS) as ImageKind[];
 
-/**
- * P(clutter) at or above which a photo is called clutter. The model's image
- * answers are not calibrated, so 0.5 is a starting point to tune on real
- * photos, not a meaningful probability.
- */
-export const CLUTTER_THRESHOLD = 0.5;
+/** The subtype options of a kind, in display order. */
+export function subtypesOf<K extends ImageKind>(kind: K): Subtype<K>[] {
+  return Object.keys(SUBTYPE_QUESTIONS[kind].subtype.criteria) as Subtype<K>[];
+}
+
+export const PHOTO_QUALITIES = Object.keys(
+  SUBTYPE_QUESTIONS['camera photo'].quality.criteria,
+) as PhotoQuality[];
+
+export const SUBTYPE_LABELS: {
+  [K in ImageKind]: Record<Subtype<K>, string>;
+} = {
+  'camera photo': {
+    people: 'People',
+    pets: 'Pets & animals',
+    scenery: 'Places & scenery',
+    food: 'Food',
+    things: 'Things',
+  },
+  screenshot: {
+    chat: 'Chat',
+    'app screen': 'App screen',
+    website: 'Website',
+    shopping: 'Shopping',
+    map: 'Map',
+  },
+  graphic: {
+    meme: 'Meme',
+    'social post': 'Social post',
+    greeting: 'Greeting / wishes',
+    quote: 'Quote',
+    poster: 'Poster / ad',
+    art: 'Art / wallpaper',
+  },
+  document: {
+    receipt: 'Receipt / bill',
+    ticket: 'Ticket / booking',
+    id: 'ID / certificate',
+    notes: 'Notes',
+    page: 'Page / form',
+  },
+};
+
+export const QUALITY_LABELS: Record<PhotoQuality, string> = {
+  clear: 'Clear',
+  blurry: 'Blurry',
+  dark: 'Too dark or bright',
+  accidental: 'Looks accidental',
+};

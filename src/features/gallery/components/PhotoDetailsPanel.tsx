@@ -190,7 +190,7 @@ export function PhotoDetailsPanel({
                     subtitle={formatMegapixels(photo.width, photo.height)}
                   />
                 ) : null}
-                <ClassificationSection photoId={photo.id} />
+                <ClassificationSection photo={photo} />
               </ScrollView>
             ) : null}
           </View>

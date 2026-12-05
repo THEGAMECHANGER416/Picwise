@@ -13,9 +13,19 @@ export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 export const CLASSIFIER_BACKENDS = ['gpu', 'cpu'] as const;
 export type ClassifierBackend = (typeof CLASSIFIER_BACKENDS)[number];
 
+/**
+ * How large an image the AI model reads (IMAGE_SIZES in the classifier).
+ * Smaller is much faster but shows less detail. Only switchable in debug builds.
+ */
+export const CLASSIFIER_IMAGE_SIZES = ['small', 'medium', 'large'] as const;
+export type ClassifierImageSize = (typeof CLASSIFIER_IMAGE_SIZES)[number];
+
 type PersistedSettings = Pick<
   SettingsState,
-  'themePreference' | 'hasCompletedOnboarding' | 'classifierBackend'
+  | 'themePreference'
+  | 'hasCompletedOnboarding'
+  | 'classifierBackend'
+  | 'classifierImageSize'
 >;
 
 /**
@@ -39,6 +49,13 @@ export function sanitizeSettings(raw: unknown): Partial<PersistedSettings> {
   ) {
     out.classifierBackend = value.classifierBackend as ClassifierBackend;
   }
+  if (
+    CLASSIFIER_IMAGE_SIZES.includes(
+      value.classifierImageSize as ClassifierImageSize,
+    )
+  ) {
+    out.classifierImageSize = value.classifierImageSize as ClassifierImageSize;
+  }
   return out;
 }
 
@@ -46,9 +63,12 @@ interface SettingsState {
   themePreference: ThemePreference;
   hasCompletedOnboarding: boolean;
   classifierBackend: ClassifierBackend;
+  classifierImageSize: ClassifierImageSize;
   setThemePreference: (preference: ThemePreference) => void;
   /** Dev tooling: compare CPU and GPU speed. */
   setClassifierBackend: (backend: ClassifierBackend) => void;
+  /** Dev tooling: compare speed and accuracy per image size. */
+  setClassifierImageSize: (size: ClassifierImageSize) => void;
   completeOnboarding: () => void;
   /** Dev tooling: replay onboarding. */
   resetOnboarding: () => void;
@@ -66,8 +86,11 @@ export const useSettingsStore = create<SettingsState>()(
       themePreference: 'system',
       hasCompletedOnboarding: false,
       classifierBackend: 'gpu',
+      classifierImageSize: 'small',
       setThemePreference: themePreference => set({ themePreference }),
       setClassifierBackend: classifierBackend => set({ classifierBackend }),
+      setClassifierImageSize: classifierImageSize =>
+        set({ classifierImageSize }),
       completeOnboarding: () => set({ hasCompletedOnboarding: true }),
       resetOnboarding: () => set({ hasCompletedOnboarding: false }),
     }),
@@ -79,10 +102,12 @@ export const useSettingsStore = create<SettingsState>()(
         themePreference,
         hasCompletedOnboarding,
         classifierBackend,
+        classifierImageSize,
       }): PersistedSettings => ({
         themePreference,
         hasCompletedOnboarding,
         classifierBackend,
+        classifierImageSize,
       }),
       // Future schema changes: transform `persisted` by `version` here.
       // Without a migrate, a version bump would silently reset onboarding.

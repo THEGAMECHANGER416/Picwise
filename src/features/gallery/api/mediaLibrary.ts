@@ -82,17 +82,14 @@ export function subscribeToLibraryChanges(listener: () => void): () => void {
   return () => subscription.remove();
 }
 
-/** Long edge of the image handed to the on-device model. */
-export const ANALYSIS_MAX_DIMENSION = 1024;
-
 /**
  * Writes a downscaled, EXIF-rotated JPEG copy of a photo to the app cache
- * (models need a file path, not a content:// URI). Resolves its path; pass it
- * to `deleteAnalysisFile` when done.
+ * (models need a file path, not a content:// URI), its long edge at most
+ * `maxDimension`. Resolves its path; pass it to `deleteAnalysisFile` when done.
  */
 export async function exportPhotoForAnalysis(
   id: string,
-  maxDimension: number = ANALYSIS_MAX_DIMENSION,
+  maxDimension: number,
 ): Promise<string> {
   try {
     return await NativeMediaLibrary.exportPhotoForAnalysis(id, maxDimension);

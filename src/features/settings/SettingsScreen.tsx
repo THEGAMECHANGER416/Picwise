@@ -20,6 +20,7 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 
 import { AiModelSection } from './AiModelSection';
 import { ClassifierBackendSwitch } from './ClassifierBackendSwitch';
+import { ClassifierImageSizeSwitch } from './ClassifierImageSizeSwitch';
 import { PhotoAccessRow } from './PhotoAccessRow';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -92,6 +93,7 @@ function DeveloperSection() {
   return (
     <ListGroup title="Developer" footer="Only visible in debug builds.">
       <ClassifierBackendSwitch />
+      <ClassifierImageSizeSwitch />
       <ListRow
         icon={Bug}
         title="Trigger test error"

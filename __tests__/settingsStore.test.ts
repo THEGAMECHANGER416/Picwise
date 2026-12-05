@@ -29,6 +29,7 @@ describe('useSettingsStore', () => {
       themePreference: 'system',
       hasCompletedOnboarding: true,
       classifierBackend: 'gpu',
+      classifierImageSize: 'small',
     });
   });
 });
@@ -45,11 +46,13 @@ describe('sanitizeSettings', () => {
         themePreference: 'dark',
         hasCompletedOnboarding: true,
         classifierBackend: 'cpu',
+        classifierImageSize: 'large',
       }),
     ).toEqual({
       themePreference: 'dark',
       hasCompletedOnboarding: true,
       classifierBackend: 'cpu',
+      classifierImageSize: 'large',
     });
   });
 
@@ -59,6 +62,7 @@ describe('sanitizeSettings', () => {
         themePreference: 'neon',
         hasCompletedOnboarding: 1,
         classifierBackend: 'npu',
+        classifierImageSize: 2048,
       }),
     ).toEqual({});
     expect(sanitizeSettings(null)).toEqual({});
