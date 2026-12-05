@@ -19,6 +19,8 @@ export { default as CircleAlert } from 'lucide-react-native/icons/circle-alert';
 export { default as CircleCheck } from 'lucide-react-native/icons/circle-check';
 export { default as CloudOff } from 'lucide-react-native/icons/cloud-off';
 export { default as Copy } from 'lucide-react-native/icons/copy';
+export { default as Cpu } from 'lucide-react-native/icons/cpu';
+export { default as Download } from 'lucide-react-native/icons/download';
 export { default as FileImage } from 'lucide-react-native/icons/file-image';
 export { default as Folder } from 'lucide-react-native/icons/folder';
 export { default as HardDrive } from 'lucide-react-native/icons/hard-drive';

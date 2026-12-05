@@ -28,6 +28,8 @@ describe('useSettingsStore', () => {
     expect(persisted.state).toEqual({
       themePreference: 'system',
       hasCompletedOnboarding: true,
+      classifierBackend: 'gpu',
+      classifierImageSize: 'small',
     });
   });
 });
@@ -43,13 +45,25 @@ describe('sanitizeSettings', () => {
       sanitizeSettings({
         themePreference: 'dark',
         hasCompletedOnboarding: true,
+        classifierBackend: 'cpu',
+        classifierImageSize: 'large',
       }),
-    ).toEqual({ themePreference: 'dark', hasCompletedOnboarding: true });
+    ).toEqual({
+      themePreference: 'dark',
+      hasCompletedOnboarding: true,
+      classifierBackend: 'cpu',
+      classifierImageSize: 'large',
+    });
   });
 
   it('drops invalid or corrupt values so defaults apply', () => {
     expect(
-      sanitizeSettings({ themePreference: 'neon', hasCompletedOnboarding: 1 }),
+      sanitizeSettings({
+        themePreference: 'neon',
+        hasCompletedOnboarding: 1,
+        classifierBackend: 'npu',
+        classifierImageSize: 2048,
+      }),
     ).toEqual({});
     expect(sanitizeSettings(null)).toEqual({});
     expect(sanitizeSettings('garbage')).toEqual({});

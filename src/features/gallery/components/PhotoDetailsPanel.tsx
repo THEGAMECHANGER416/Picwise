@@ -24,6 +24,7 @@ import {
   HardDrive,
   Ruler,
 } from '@/components/icons';
+import { ClassificationSection } from '@/features/classifier/components/ClassificationSection';
 import {
   formatBytes,
   formatDateTime,
@@ -189,6 +190,7 @@ export function PhotoDetailsPanel({
                     subtitle={formatMegapixels(photo.width, photo.height)}
                   />
                 ) : null}
+                <ClassificationSection photo={photo} />
               </ScrollView>
             ) : null}
           </View>

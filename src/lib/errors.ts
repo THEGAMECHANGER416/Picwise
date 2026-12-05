@@ -5,6 +5,11 @@ export type AppErrorCode =
   /** A system confirmation is already showing; not a user-facing failure. */
   | 'BUSY'
   | 'NATIVE_UNAVAILABLE'
+  /** The AI model files are missing, damaged or can't be loaded. */
+  | 'MODEL_UNAVAILABLE'
+  | 'MODEL_DOWNLOAD_FAILED'
+  | 'INSUFFICIENT_STORAGE'
+  | 'CLASSIFY_FAILED'
   | 'UNKNOWN';
 
 const USER_MESSAGES: Record<AppErrorCode, string> = {
@@ -13,6 +18,13 @@ const USER_MESSAGES: Record<AppErrorCode, string> = {
   DELETE_FAILED: "We couldn't delete those photos. Please try again.",
   BUSY: 'Finish the request that is already open first.',
   NATIVE_UNAVAILABLE: 'This feature is not available on your device.',
+  MODEL_UNAVAILABLE:
+    "The AI model couldn't be loaded. Try deleting and downloading it again in Settings.",
+  MODEL_DOWNLOAD_FAILED:
+    "The AI model couldn't be downloaded. Please try again.",
+  INSUFFICIENT_STORAGE:
+    'Not enough free space for the AI model. Free up about 1 GB and try again.',
+  CLASSIFY_FAILED: "We couldn't analyze this photo. Please try again.",
   // Shown under a "Something went wrong" title, so it must not repeat it.
   UNKNOWN: 'Picwise ran into an unexpected problem.',
 };

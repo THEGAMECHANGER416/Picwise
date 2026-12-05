@@ -7,6 +7,10 @@ import android.content.ContentUris
 import android.content.Intent
 import android.database.ContentObserver
 import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -24,9 +28,13 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.common.LifecycleState
 import com.picwise.app.specs.NativeMediaLibrarySpec
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Photo library access via MediaStore (minSdk 30 / Android 11).
@@ -170,6 +178,87 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
         }
       }
 
+  // ------------------------------------------------------------- analysis
+
+  /**
+   * Decodes the photo with ImageDecoder (applies EXIF rotation, reads HEIC on
+   * devices that support it) straight at the target size, so a 50 MP photo
+   * never lands in memory at full resolution. Transparent images are flattened
+   * onto white: JPEG has no alpha and would otherwise turn it black.
+   */
+  override fun exportPhotoForAnalysis(id: String, maxDimension: Double, promise: Promise) {
+    val photoId = id.toLongOrNull()
+    if (photoId == null) {
+      promise.reject(E_EXPORT, "Invalid photo id")
+      return
+    }
+    runAsync(promise, E_EXPORT) {
+      val limit = maxDimension.toInt().coerceIn(MIN_EXPORT_DIMENSION, MAX_EXPORT_DIMENSION)
+      val source =
+          ImageDecoder.createSource(
+              reactApplicationContext.contentResolver,
+              ContentUris.withAppendedId(collection, photoId))
+      val decoded =
+          ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            // Software bitmap: it is drawn and compressed below.
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val width = info.size.width
+            val height = info.size.height
+            val scale = limit.toFloat() / max(width, height)
+            if (scale < 1f) {
+              decoder.setTargetSize(
+                  (width * scale).roundToInt().coerceAtLeast(1),
+                  (height * scale).roundToInt().coerceAtLeast(1))
+            }
+          }
+      val bitmap = if (decoded.hasAlpha()) flattenOntoWhite(decoded) else decoded
+
+      val dir = analysisDir()
+      pruneStaleAnalysisFiles(dir)
+      val file = File.createTempFile("photo-$photoId-", ".jpg", dir)
+      try {
+        FileOutputStream(file).use { out ->
+          check(bitmap.compress(Bitmap.CompressFormat.JPEG, EXPORT_JPEG_QUALITY, out)) {
+            "JPEG encoding failed"
+          }
+        }
+      } catch (e: Exception) {
+        file.delete()
+        throw e
+      } finally {
+        bitmap.recycle()
+      }
+      file.absolutePath
+    }
+  }
+
+  override fun deleteAnalysisFile(path: String, promise: Promise) =
+      runAsync(promise, E_EXPORT) {
+        val file = File(path).canonicalFile
+        // Only files this module created; never an arbitrary path from JS.
+        if (file.parentFile == analysisDir().canonicalFile) file.delete()
+        null
+      }
+
+  private fun analysisDir(): File =
+      File(reactApplicationContext.cacheDir, ANALYSIS_DIR).apply { mkdirs() }
+
+  /** Leftovers from a run the app didn't finish (killed mid-analysis). */
+  private fun pruneStaleAnalysisFiles(dir: File) {
+    val cutoff = System.currentTimeMillis() - STALE_ANALYSIS_FILE_MS
+    dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+  }
+
+  private fun flattenOntoWhite(source: Bitmap): Bitmap {
+    val flat = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    Canvas(flat).apply {
+      drawColor(Color.WHITE)
+      drawBitmap(source, 0f, 0f, null)
+    }
+    source.recycle()
+    return flat
+  }
+
   // --------------------------------------------------------------- writes
 
   override fun trashPhotos(ids: ReadableArray, promise: Promise) =
@@ -271,8 +360,11 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
     return reactApplicationContext.contentResolver.query(collection, projection, queryArgs, null)
   }
 
-  /** Runs [block] on the media thread and settles [promise] with stable error codes. */
-  private fun runAsync(promise: Promise, block: () -> Any?) {
+  /**
+   * Runs [block] on the media thread and settles [promise] with stable error
+   * codes: E_PERMISSION, else [errorCode].
+   */
+  private fun runAsync(promise: Promise, errorCode: String = E_QUERY, block: () -> Any?) {
     try {
       executor.execute {
         try {
@@ -280,11 +372,11 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
         } catch (e: SecurityException) {
           promise.reject(E_PERMISSION, "Photo library permission not granted", e)
         } catch (e: Exception) {
-          promise.reject(E_QUERY, e.message ?: "MediaStore query failed", e)
+          promise.reject(errorCode, e.message ?: "Media operation failed", e)
         }
       }
     } catch (e: RejectedExecutionException) {
-      promise.reject(E_QUERY, "Media module is shutting down", e)
+      promise.reject(errorCode, "Media module is shutting down", e)
     }
   }
 
@@ -334,6 +426,12 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
     const val E_DELETE = "E_DELETE"
     const val E_BUSY = "E_BUSY"
     const val E_NO_ACTIVITY = "E_NO_ACTIVITY"
+    const val E_EXPORT = "E_EXPORT"
+    const val ANALYSIS_DIR = "analysis"
+    const val MIN_EXPORT_DIMENSION = 64
+    const val MAX_EXPORT_DIMENSION = 4096
+    const val EXPORT_JPEG_QUALITY = 90
+    const val STALE_ANALYSIS_FILE_MS = 60 * 60 * 1000L
 
     val PHOTO_PROJECTION =
         arrayOf(
