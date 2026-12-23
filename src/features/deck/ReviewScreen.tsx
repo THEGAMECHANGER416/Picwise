@@ -25,6 +25,7 @@ import {
   type MarkedPhoto,
   useDecisionsStore,
 } from '@/features/scan/decisionsStore';
+import { forgetPhotos } from '@/features/scan/forgetPhotos';
 import { formatMonth } from '@/features/scan/months';
 import { formatBytes, formatCount } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
@@ -115,9 +116,7 @@ export function ReviewScreen({ navigation }: Props) {
       const gone = new Set(
         entries.map(e => e.photo.id).filter(id => !existing.has(id)),
       );
-      if (gone.size > 0) {
-        useDecisionsStore.getState().forget(gone);
-      }
+      forgetPhotos(gone);
       const photos = entries
         .filter(e => existing.has(e.photo.id))
         .map(e => e.photo);
@@ -128,7 +127,6 @@ export function ReviewScreen({ navigation }: Props) {
       if (outcome !== 'removed') {
         return; // cancelled: everything stays marked
       }
-      useDecisionsStore.getState().forget(new Set(photos.map(p => p.id)));
       const bytes = photos.reduce((sum, p) => sum + p.sizeBytes, 0);
       setFreed({ count: photos.length, bytes, mode });
       // Spoken for screen readers; the celebration is visual.

@@ -1,4 +1,5 @@
 import { toast } from '@/components';
+import { forgetPhotos } from '@/features/scan/forgetPhotos';
 import { toAppError } from '@/lib/errors';
 import { formatBytes, formatCount } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
@@ -45,6 +46,8 @@ export async function removeWithConfirmation(
       return 'cancelled'; // Cancelled in Android's dialog: nothing changed.
     }
     useGalleryStore.getState().removeLocally(new Set(ids));
+    // Gone for good: no deck card, mark or scan result may outlive them.
+    forgetPhotos(new Set(ids));
     haptics.success();
     return 'removed';
   } catch (error) {

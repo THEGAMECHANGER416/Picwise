@@ -9,6 +9,7 @@ import {
   sanitizeDecisions,
   useDecisionsStore,
 } from '@/features/scan/decisionsStore';
+import { forgetPhotos } from '@/features/scan/forgetPhotos';
 import { monthKeyOf } from '@/features/scan/months';
 import {
   ANALYSIS_VERSION,
@@ -126,6 +127,24 @@ describe('scan results store', () => {
     expect(
       Object.keys(useScanResultsStore.getState().byMonth[MONTH] ?? {}),
     ).toEqual(['2']);
+  });
+
+  it('forgets deleted photos in any month, with their marks', () => {
+    const april = { ...meme('3'), photo: photo('3', { takenAt: NOW }) };
+    useScanResultsStore.getState().put(meme('1'));
+    useScanResultsStore.getState().put(meme('2'));
+    useScanResultsStore.getState().put(april);
+    useDecisionsStore.getState().decide(photo('1'), MONTH, 'delete');
+
+    forgetPhotos(new Set(['1', '3']));
+
+    const { byMonth } = useScanResultsStore.getState();
+    expect(Object.keys(byMonth[MONTH] ?? {})).toEqual(['2']);
+    expect(Object.keys(byMonth[monthKeyOf(NOW)] ?? {})).toEqual([]);
+    expect(useDecisionsStore.getState().marked.size).toBe(0);
+    // Persisted too.
+    flushScanResults();
+    expect(Object.keys(loadAll()[MONTH] ?? {})).toEqual(['2']);
   });
 });
 

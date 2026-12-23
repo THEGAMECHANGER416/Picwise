@@ -46,6 +46,8 @@ interface ScanResultsState {
    * another date). `ids` is the month's complete current list.
    */
   retain: (month: MonthKey, ids: ReadonlySet<string>) => void;
+  /** Forgets records of these photos, in any month (they were deleted). */
+  remove: (ids: ReadonlySet<string>) => void;
   /** Forgets everything (dev tooling). */
   clear: () => void;
 }
@@ -187,6 +189,24 @@ export const useScanResultsStore = create<ScanResultsState>()((set, get) => {
       }
       set(state => ({ byMonth: { ...state.byMonth, [month]: kept } }));
       markDirty(month);
+    },
+    remove: ids => {
+      const byMonth = get().byMonth;
+      const changed: Record<MonthKey, MonthRecords> = {};
+      for (const [month, records] of Object.entries(byMonth)) {
+        if (!Object.keys(records).some(id => ids.has(id))) {
+          continue;
+        }
+        changed[month] = Object.fromEntries(
+          Object.entries(records).filter(([id]) => !ids.has(id)),
+        );
+      }
+      const months = Object.keys(changed);
+      if (months.length === 0) {
+        return;
+      }
+      set(state => ({ byMonth: { ...state.byMonth, ...changed } }));
+      months.forEach(markDirty);
     },
     clear: () => {
       for (const month of Object.keys(get().byMonth)) {

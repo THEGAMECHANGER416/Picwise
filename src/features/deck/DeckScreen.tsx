@@ -80,13 +80,14 @@ function useNextMonth(
     if (!months || !byMonth || !kept || !marked) {
       return null;
     }
-    const index = months.findIndex(m => m.month === month);
-    if (index < 0) {
+    if (month === null) {
       return null;
     }
     const now = Date.now();
     const isDecided = (id: string) => kept.has(id) || marked.has(id);
-    const older = months.slice(index + 1);
+    // By key ('YYYY-MM' sorts by date): `month` may be gone from the list
+    // (all its photos deleted).
+    const older = months.filter(m => m.month < month);
     // Prefer one with cards waiting, then one not fully scanned.
     const withCards = older.find(
       m => pendingClutter(byMonth[m.month], isDecided, now).size > 0,
@@ -255,8 +256,15 @@ export function DeckScreen({ navigation }: Props) {
   }, [peek]);
 
   const hasCards = deck.cards.length > 0;
+  // A month with no photos left (all deleted) is no longer listed: it is
+  // done too, or the deck would wait on it forever.
+  const monthEmptied =
+    months !== null && month !== null && !months.some(m => m.month === month);
   const monthComplete =
-    progress !== null && progress.total > 0 && progress.done >= progress.total;
+    monthEmptied ||
+    (progress !== null &&
+      progress.total > 0 &&
+      progress.done >= progress.total);
   const nextMonth = useNextMonth(
     !hasCards && monthComplete ? months : null,
     month,

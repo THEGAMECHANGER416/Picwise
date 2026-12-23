@@ -42,6 +42,7 @@ import {
   updateScanService,
 } from './api/scanService';
 import { useDecisionsStore } from './decisionsStore';
+import { forgetPhotos } from './forgetPhotos';
 import { whenInteractionIdle } from './interactionGate';
 import { formatMonth, type MonthKey, monthRange } from './months';
 import { orderMonths, orderPhotos } from './scanQueue';
@@ -549,7 +550,7 @@ function invalidate() {
   summaries = null;
   queues.clear();
   finished.clear();
-  pruneMarked().catch(() => undefined);
+  pruneDeleted().catch(() => undefined);
   if (canRead) {
     loadSummaries().catch(error =>
       logger.warn('Scan: months reload failed', { error }),
@@ -558,18 +559,36 @@ function invalidate() {
   wake();
 }
 
-/** Marked photos deleted elsewhere drop out of Review. */
-async function pruneMarked() {
-  const { marked } = useDecisionsStore.getState();
-  if (marked.size === 0 || !canRead) {
+/**
+ * Photos deleted elsewhere (another app, the system) drop out of Review and
+ * the deck: the marked ones and every clutter card still waiting. Their
+ * months may not be scanned again for a long time, so their stored results
+ * can't wait for that to be pruned.
+ */
+async function pruneDeleted() {
+  if (!canRead) {
     return;
   }
-  const ids = [...marked.keys()];
-  const existing = await filterExistingPhotos(ids);
-  const gone = new Set(ids.filter(id => !existing.has(id)));
-  if (gone.size > 0) {
-    useDecisionsStore.getState().forget(gone);
+  const { marked, kept } = useDecisionsStore.getState();
+  const ids = new Set(marked.keys());
+  const now = Date.now();
+  for (const records of Object.values(useScanResultsStore.getState().byMonth)) {
+    for (const record of Object.values(records)) {
+      const id = record.photo.id;
+      if (
+        !kept.has(id) &&
+        !ids.has(id) &&
+        isClutter(scoreRecord(record, now))
+      ) {
+        ids.add(id);
+      }
+    }
   }
+  if (ids.size === 0) {
+    return;
+  }
+  const existing = await filterExistingPhotos([...ids]);
+  forgetPhotos(new Set([...ids].filter(id => !existing.has(id))));
 }
 
 // ------------------------------------------------------------------ API

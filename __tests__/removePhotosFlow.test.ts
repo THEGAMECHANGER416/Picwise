@@ -3,10 +3,12 @@ import {
   removedMessage,
   removeWithConfirmation,
 } from '@/features/gallery/removePhotosFlow';
+import { forgetPhotos } from '@/features/scan/forgetPhotos';
 import NativeMediaLibrary from '@/native/specs/NativeMediaLibrary';
 
 // The error toast's timer would outlive the test.
 jest.mock('@/components', () => ({ toast: { show: jest.fn() } }));
+jest.mock('@/features/scan/forgetPhotos', () => ({ forgetPhotos: jest.fn() }));
 
 const media = NativeMediaLibrary as jest.Mocked<typeof NativeMediaLibrary>;
 const photos = [
@@ -19,6 +21,7 @@ describe('removeWithConfirmation', () => {
   beforeEach(() => {
     removeLocally = jest.spyOn(useGalleryStore.getState(), 'removeLocally');
     media.trashPhotos.mockReset();
+    jest.mocked(forgetPhotos).mockClear();
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -30,6 +33,8 @@ describe('removeWithConfirmation', () => {
     expect(media.trashPhotos).toHaveBeenCalledTimes(1);
     expect(media.trashPhotos).toHaveBeenCalledWith(['1', '2']);
     expect(removeLocally).toHaveBeenCalledWith(new Set(['1', '2']));
+    // Nothing of them may come back as a deck card or stay in Review.
+    expect(forgetPhotos).toHaveBeenCalledWith(new Set(['1', '2']));
   });
 
   it('changes nothing when the user cancels the system dialog', async () => {
@@ -38,6 +43,7 @@ describe('removeWithConfirmation', () => {
       'cancelled',
     );
     expect(removeLocally).not.toHaveBeenCalled();
+    expect(forgetPhotos).not.toHaveBeenCalled();
   });
 
   it('treats an already-open dialog as a cancel, other errors as failures', async () => {
