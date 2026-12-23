@@ -37,11 +37,17 @@ describe('App', () => {
     }
   });
 
-  it('opens the gallery for returning users', async () => {
+  it('opens the swipe deck for returning users', async () => {
     useSettingsStore.setState({ hasCompletedOnboarding: true });
     const renderer = await renderApp();
     try {
-      expect(hasText(renderer, 'Space used')).toBe(true);
+      // The newest month with photos (jest.setup's library has one).
+      await ReactTestRenderer.act(async () => {
+        for (let i = 0; i < 20; i++) {
+          await Promise.resolve();
+        }
+      });
+      expect(hasText(renderer, 'November 2023')).toBe(true);
       expect(hasText(renderer, 'Clean up your gallery, the smart way')).toBe(
         false,
       );

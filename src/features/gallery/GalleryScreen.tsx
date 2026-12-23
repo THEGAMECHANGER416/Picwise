@@ -7,6 +7,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useNavigationState } from '@react-navigation/native';
 import { FlashList, type ListRenderItem } from '@shopify/flash-list';
 import {
   GestureDetector,
@@ -80,7 +81,7 @@ function columnsFor(width: number): number {
  * Data comes from the shared gallery store (kept in sync by useGallerySync);
  * selection lives in its own store so tiles re-render individually.
  */
-export function GalleryScreen({ navigation }: Props) {
+export function GalleryScreen({ navigation, route }: Props) {
   usePreload('Settings');
   const { access, request, openSettings } = usePhotoAccess();
   useGallerySync(access);
@@ -159,6 +160,13 @@ export function GalleryScreen({ navigation }: Props) {
     () => navigation.navigate('Settings'),
     [navigation],
   );
+  // Opened from the deck: offer the way back (Android back works too).
+  // Not canGoBack(): a preloaded screen renders before it's on the stack.
+  const isRoot = useNavigationState(s => s.routes[0]?.key === route.key);
+  const goBack = useMemo(
+    () => (isRoot ? undefined : () => navigation.goBack()),
+    [isRoot, navigation],
+  );
 
   // Independent of selection: the list never re-renders when selection changes.
   const renderItem = useCallback<ListRenderItem<Photo>>(
@@ -218,7 +226,7 @@ export function GalleryScreen({ navigation }: Props) {
   if (access !== null && !readable) {
     return (
       <Screen style={styles.noAccess}>
-        <GalleryTopBar onOpenSettings={openSettingsScreen} />
+        <GalleryTopBar onOpenSettings={openSettingsScreen} onBack={goBack} />
         <NoPhotoAccess
           access={access}
           onRequestAccess={request}
@@ -241,6 +249,7 @@ export function GalleryScreen({ navigation }: Props) {
             numColumns={columns}
             ListHeaderComponent={
               <GalleryHeader
+                onBack={goBack}
                 stats={stats}
                 limited={limited}
                 onOpenSettings={openSettingsScreen}

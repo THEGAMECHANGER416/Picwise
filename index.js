@@ -10,6 +10,7 @@ import { enableFreeze } from 'react-native-screens';
 
 import { App } from '@/app/App';
 import { installGlobalErrorHandler } from '@/app/errors/globalErrorHandler';
+import { keepAliveTask } from '@/features/scan/scanEngine';
 
 import { name as appName } from './app.json';
 
@@ -20,3 +21,7 @@ installGlobalErrorHandler();
 enableFreeze(true);
 
 AppRegistry.registerComponent(appName, () => App);
+
+// Keeps JS timers running while a scan continues with the app minimized
+// (started by ScanServiceModule.kt; ends when the scan stops).
+AppRegistry.registerHeadlessTask('PicwiseScanKeepAlive', () => keepAliveTask);

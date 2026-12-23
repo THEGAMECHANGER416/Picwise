@@ -11,6 +11,7 @@ import type {
 
 import { pickKind, scoreClutter } from './clutterScore';
 import { IMAGE_SIZES } from './imageSizes';
+import { inferenceCores } from './inferenceCores';
 import type { ModelPaths } from './modelManifest';
 import type { PhotoContext } from './photoContext';
 import {
@@ -29,7 +30,8 @@ import {
  * that touches llama.rn.
  *
  * Memory: the model is loaded only when needed and freed after
- * IDLE_RELEASE_MS without work, or as soon as the app is backgrounded.
+ * IDLE_RELEASE_MS without work, or as soon as the app is backgrounded,
+ * unless a background scan holds it (`holdClassifier`).
  *
  * Speed: with the 'gpu' backend, the model and its vision encoder run on the
  * GPU through OpenCL (Adreno). If that can't load, it falls back to the CPU
@@ -85,6 +87,16 @@ const SEND_DETAILS_TO_MODEL = false;
 const ALL_LAYERS = 99;
 
 export type ClassifyPhase = 'loading-model' | 'analyzing';
+
+export interface ClassifyHooks {
+  /** Which step is running. */
+  onPhase?: (phase: ClassifyPhase) => void;
+  /**
+   * Awaited before each model step: the background scan waits here while
+   * the user is touching a card, so a drag never shares the device with it.
+   */
+  beforeStep?: () => Promise<void>;
+}
 
 export interface ClassifierOptions {
   paths: ModelPaths;
@@ -149,6 +161,8 @@ let tail: Promise<void> = Promise.resolve();
 let pending = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateSubscribed = false;
+/** Holders that keep the model loaded in the background (holdClassifier). */
+let holds = 0;
 
 /** Runs `task` after every earlier task settles. */
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -183,10 +197,37 @@ function subscribeToAppState() {
   appStateSubscribed = true;
   // Backgrounded apps holding a lot of memory are the first the system kills.
   AppState.addEventListener('change', state => {
-    if (state === 'background' && (loaded !== null || pending > 0)) {
-      releaseClassifier().catch(() => undefined);
+    if (state === 'background' && holds === 0) {
+      releaseIfInUse();
     }
   });
+}
+
+function releaseIfInUse() {
+  if (loaded !== null || pending > 0) {
+    releaseClassifier().catch(() => undefined);
+  }
+}
+
+/**
+ * Keeps the model loaded while the app is in the background (the background
+ * scan, which runs under a foreground service). The idle release still
+ * applies. Returns the release function; calling it twice is harmless.
+ */
+export function holdClassifier(): () => void {
+  subscribeToAppState();
+  holds += 1;
+  let held = true;
+  return () => {
+    if (!held) {
+      return;
+    }
+    held = false;
+    holds -= 1;
+    if (holds === 0 && AppState.currentState === 'background') {
+      releaseIfInUse();
+    }
+  };
 }
 
 // ------------------------------------------------------------ GPU guard
@@ -255,10 +296,17 @@ async function createContext(
   { paths, imageSize }: ClassifierOptions,
   gpu: boolean,
 ): Promise<LlamaContext> {
+  const cores = inferenceCores();
   const context = await initLlama({
     model: paths.model,
     ...contextParams(imageSize),
     n_gpu_layers: gpu ? ALL_LAYERS : 0,
+    // Off the cores the UI runs on, so swiping stays smooth.
+    ...(cores && {
+      n_threads: cores.threads,
+      cpu_mask: cores.mask,
+      cpu_strict: true,
+    }),
   });
   try {
     const decision = context.model.decision;
@@ -358,13 +406,13 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
  *      camera photo, how well it was taken).
  * Both stages run in one queued task, so the model can't be released between
  * them. Loads the model first if needed (or reloads it when the backend
- * changed); `onPhase` reports which step is running. Rejects with an AppError.
+ * changed); see ClassifyHooks. Rejects with an AppError.
  */
 export function classifyImage(
   imagePath: string,
   photo: PhotoContext,
   options: ClassifierOptions,
-  onPhase?: (phase: ClassifyPhase) => void,
+  { onPhase, beforeStep }: ClassifyHooks = {},
 ): Promise<Classification> {
   subscribeToAppState();
   return enqueue(async () => {
@@ -374,8 +422,11 @@ export function classifyImage(
     const { context, actual } = await ensureLoaded(options);
 
     onPhase?.('analyzing');
-    const startedAt = Date.now();
+    /** Time in the model only (not waiting in beforeStep). */
+    let durationMs = 0;
     const decide = async <Q extends DecisionQuestions>(questions: Q) => {
+      await beforeStep?.();
+      const startedAt = Date.now();
       const run = () =>
         context.decide({
           // The image only. Given the file name and album as text, the model
@@ -394,6 +445,8 @@ export function classifyImage(
           message: `decide failed: ${toAppError(error).message}`,
           cause: error,
         });
+      } finally {
+        durationMs += Date.now() - startedAt;
       }
     };
 
@@ -402,7 +455,6 @@ export function classifyImage(
     const kind = pickKind(modelKinds, photo.hints);
     const stage2 = await decide(SUBTYPE_QUESTIONS[kind.label]);
 
-    const durationMs = Date.now() - startedAt;
     const inputTokens = stage1.usage.input_tokens + stage2.usage.input_tokens;
     logger.info('Photo classified', {
       imageSize: options.imageSize,

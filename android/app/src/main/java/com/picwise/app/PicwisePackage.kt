@@ -9,9 +9,11 @@ import com.facebook.react.uimanager.ViewManager
 import com.picwise.app.appinfo.AppInfoModule
 import com.picwise.app.media.MediaLibraryModule
 import com.picwise.app.models.ModelStoreModule
+import com.picwise.app.scan.ScanServiceModule
 import com.picwise.app.specs.NativeAppInfoSpec
 import com.picwise.app.specs.NativeMediaLibrarySpec
 import com.picwise.app.specs.NativeModelStoreSpec
+import com.picwise.app.specs.NativeScanServiceSpec
 import com.picwise.app.viewer.PhotoViewerManager
 
 /**
@@ -29,6 +31,7 @@ class PicwisePackage : BaseReactPackage() {
         NativeMediaLibrarySpec.NAME -> MediaLibraryModule(reactContext)
         NativeAppInfoSpec.NAME -> AppInfoModule(reactContext)
         NativeModelStoreSpec.NAME -> ModelStoreModule(reactContext)
+        NativeScanServiceSpec.NAME -> ScanServiceModule(reactContext)
         else -> null
       }
 
@@ -40,6 +43,8 @@ class PicwisePackage : BaseReactPackage() {
             NativeAppInfoSpec.NAME, AppInfoModule::class.java),
         NativeModelStoreSpec.NAME to turboModuleInfo(
             NativeModelStoreSpec.NAME, ModelStoreModule::class.java),
+        NativeScanServiceSpec.NAME to turboModuleInfo(
+            NativeScanServiceSpec.NAME, ScanServiceModule::class.java),
     )
   }
 

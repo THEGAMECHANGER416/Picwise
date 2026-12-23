@@ -1,6 +1,6 @@
 import React, { Children, Fragment, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import { Pressable, Switch, View } from 'react-native';
+import { StyleSheet, withUnistyles } from 'react-native-unistyles';
 
 import type { ColorTokens } from '@/theme';
 
@@ -18,8 +18,16 @@ export interface ListRowProps {
   /** Trailing custom element (e.g. a badge). Overrides `value`. */
   trailing?: ReactNode;
   onPress?: () => void;
+  /** An on/off row: a switch trailing, and the whole row toggles it. */
+  toggle?: { value: boolean; onChange: (value: boolean) => void };
   destructive?: boolean;
 }
+
+/** Android switch in the brand colour (repaints natively on theme change). */
+const ThemedSwitch = withUnistyles(Switch, theme => ({
+  trackColor: { false: theme.colors.borderStrong, true: theme.colors.primary },
+  thumbColor: theme.colors.surface,
+}));
 
 /** Settings-style row. Pressable rows get a chevron and a pressed highlight. */
 export function ListRow({
@@ -30,6 +38,7 @@ export function ListRow({
   value,
   trailing,
   onPress,
+  toggle,
   destructive = false,
 }: ListRowProps) {
   const content = (pressed: boolean) => (
@@ -64,6 +73,45 @@ export function ListRow({
       ) : null}
     </View>
   );
+
+  if (toggle) {
+    return (
+      <Pressable
+        onPress={() => toggle.onChange(!toggle.value)}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: toggle.value }}
+        accessibilityLabel={title}
+        accessibilityHint={subtitle}
+      >
+        {({ pressed }) => (
+          <View style={[styles.row, pressed && styles.pressed]}>
+            {icon ? (
+              <View style={styles.iconWrap}>
+                <Icon
+                  icon={icon}
+                  size={18}
+                  color={iconColor ?? 'textSecondary'}
+                />
+              </View>
+            ) : null}
+            <View style={styles.body}>
+              <Text variant="bodyStrong">{title}</Text>
+              {subtitle ? (
+                <Text variant="caption" color="tertiary">
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+            <ThemedSwitch
+              value={toggle.value}
+              onValueChange={toggle.onChange}
+              importantForAccessibility="no-hide-descendants"
+            />
+          </View>
+        )}
+      </Pressable>
+    );
+  }
 
   if (!onPress) {
     // One focusable element so screen readers announce the row as a unit.

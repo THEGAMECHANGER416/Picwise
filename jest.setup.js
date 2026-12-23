@@ -35,6 +35,7 @@ jest.mock('./src/native/specs/NativeAppInfo', () => ({
       versionName: '0.0.1',
       versionCode: 1,
       isDebug: true,
+      cpuMaxFrequencies: [],
     }),
   },
 }));
@@ -59,6 +60,11 @@ jest.mock('./src/native/specs/NativeMediaLibrary', () => ({
       nextCursor: null,
     })),
     getLibraryStats: jest.fn(async () => ({ count: 1, totalBytes: 2_500_000 })),
+    getMonthSummaries: jest.fn(async () => [
+      { month: '2023-11', count: 1, totalBytes: 2_500_000 },
+    ]),
+    getPhotosInRange: jest.fn(async () => ({ items: [], nextCursor: null })),
+    filterExistingPhotos: jest.fn(async ids => ids),
     trashPhotos: jest.fn(async () => true),
     deletePhotos: jest.fn(async () => true),
     onLibraryChanged: jest.fn(() => ({ remove: jest.fn() })),
@@ -84,6 +90,25 @@ jest.mock('./src/native/specs/NativeModelStore', () => ({
     cancelDownload: jest.fn(async () => undefined),
     deleteModel: jest.fn(async () => undefined),
     isActiveNetworkMetered: jest.fn(async () => false),
+  },
+}));
+
+jest.mock('./src/native/specs/NativeScanService', () => ({
+  __esModule: true,
+  default: {
+    startService: jest.fn(async () => true),
+    updateProgress: jest.fn(),
+    stopService: jest.fn(),
+    startKeepAlive: jest.fn(),
+    stopKeepAlive: jest.fn(),
+    getPowerState: jest.fn(async () => ({
+      batteryLevel: 80,
+      charging: false,
+      powerSave: false,
+    })),
+    onPauseRequested: jest.fn(() => ({ remove: jest.fn() })),
+    onPowerStateChanged: jest.fn(() => ({ remove: jest.fn() })),
+    onServiceStopped: jest.fn(() => ({ remove: jest.fn() })),
   },
 }));
 

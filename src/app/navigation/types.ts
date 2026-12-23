@@ -5,6 +5,10 @@ export type RootStackParamList = {
   Welcome: undefined;
   PhotoAccess: undefined;
   // Main
+  /** Home: the swipe deck. */
+  Deck: undefined;
+  /** Photos swiped left, waiting for one batch delete. */
+  Review: undefined;
   Gallery: undefined;
   /** Opens at this photo; the viewer pages through the shared gallery list. */
   PhotoViewer: { photoId: string };
