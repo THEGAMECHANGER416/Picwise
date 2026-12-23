@@ -99,6 +99,9 @@ npm run android    # terminal 2 – build, install & launch on the connected pho
 src/
   app/            App root, navigation (stack + typed routes), errors/ (boundaries, global handler)
   features/       One folder per feature (screens, hooks, feature stores)
+    deck/           Home: the swipe deck (cards, glows, month picker) and Review (batch delete)
+    scan/           Background clutter scan: engine, results + decisions stores; api/ wraps the scan service
+    classifier/     On-device AI model: download, classify, clutter scoring
     gallery/        Grid, viewer, selection, delete flow; api/ wraps the native media module
     onboarding/     Welcome + photo access
     permissions/    Photo permission mapping + shared access store
@@ -132,6 +135,8 @@ Picwise's own native code lives in the app (no separate library):
 | -------------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
 | `NativeMediaLibrary.ts`    | `media/MediaLibraryModule.kt`                         | Paged MediaStore queries, library stats, change events     |
 | `NativeAppInfo.ts`         | `appinfo/AppInfoModule.kt`                            | `versionName` / `versionCode` / `isDebug` from BuildConfig |
+| `NativeModelStore.ts`      | `models/ModelStoreModule.kt`                          | AI model download (DownloadManager) + SHA-256 check        |
+| `NativeScanService.ts`     | `scan/ScanServiceModule.kt` + `scan/ScanService.kt`   | Foreground service + keep-alive task for the scan, battery |
 
 - Codegen runs automatically during the Android build (`codegenConfig` in `package.json`) and generates the `com.picwise.app.specs.Native*Spec` base classes the Kotlin modules extend. **Changing a spec requires a rebuild** (`npm run android`), not just a Metro reload.
 - Modules are registered in `PicwisePackage.kt` → `MainApplication.kt`.
@@ -139,13 +144,40 @@ Picwise's own native code lives in the app (no separate library):
 - Media queries run on a background thread and page with a keyset cursor (`DATE_ADDED desc, _ID desc`), so deep pages are as fast as the first. Order is "recently added", like the system gallery's Recents.
 - Library-change events are debounced (500 ms) with a 2 s max wait, so a long import still refreshes. Reloads re-fetch everything already loaded (never shrinking the list), reuse unchanged photo objects, wait for an active drag-select to finish, and never interleave with pagination.
 
+## The swipe deck (home)
+
+The app opens on a deck of the month's likely clutter. Swipe **left** to mark a photo for deletion, **right** to keep it (or use the buttons). Hold a card to see the whole photo. Undo walks back this session's swipes.
+
+- Nothing is deleted while swiping. Marked photos wait in **Review** (the red chip in the header), where tapping one keeps it after all and one **Delete** sends them all to a single Android confirmation.
+- Kept photos never come back (Settings → _Show kept photos again_).
+- Order: strongest clutter first. Photos found while you swipe are appended at the end, so the card under your finger never changes. An undone card returns on top.
+- Motion runs on the UI thread (Reanimated + Gesture Handler). One shared drag value drives the tilt, the green/red card glow and stamp, the edge wash, the growing button and the cards rising behind. The value is tagged with the id of the card that owns it, so a card that just moved up never reads the previous card's drag (`swipeMotion.ts`, `SwipeCard.tsx`).
+
+## Background clutter scan
+
+`src/features/scan/scanEngine.ts` is one serial loop: one photo at a time, newest month first, with the month on screen moved to the front. Inside a month, screenshots and photos from messaging apps or downloads go first, so the deck fills fast.
+
+- **Results** (`scanResultsStore`) store the model's answers, not the verdict, one MMKV key per month, written in batches. The clutter score is recomputed on read (`scoreRecord`), so tuning `clutterScore.ts` applies to every scanned photo without re-running the model. Bump `ANALYSIS_VERSION` when the questions or the model change, to scan again.
+- **Failures:** a failing photo is retried after the rest of its month, and skipped after 3 attempts. 5 failures in a row pause the scan with a Retry.
+- **Smooth swiping while it runs:**
+  - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask), using the core clocks that `AppInfoModule` reports.
+  - `interactionGate.ts`: no model step starts while a finger is on a card, or for 450 ms after (the fly-out). A step already running finishes.
+  - Results are scored once per record and day (`scoreRecord` memo). The deck keeps the same card objects, and only the scan strip re-renders as each photo is scanned.
+- **Waits** without spinning for photo access, the AI model, a resume, the battery (Battery Saver, or ≤ 15% unplugged; toggle in Settings) and the foreground.
+- **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
+  1. `ScanService`, a foreground service (`mediaProcessing` on Android 15+, `dataSync` before that, and as a fallback), keeps the process alive with a progress notification that has a Pause action. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
+  2. A headless task (`PicwiseScanKeepAlive`, registered in `index.js`) runs in the existing JS runtime and keeps timers alive until the scan stops.
+  3. The classifier is held (`holdClassifier`), so it isn't freed on backgrounding.
+- The service only starts while the app is visible (Android 12+ forbids otherwise) and stops when the scan is done or paused. It is never restarted after the process dies; the next launch resumes from the stored results. If Android refuses or times it out, or _Keep scanning when closed_ is off, the scan pauses while minimized.
+- `POST_NOTIFICATIONS` is asked once, the first time a scan starts. If denied, the scan still runs with a hidden notification.
+
 ## Deleting photos
 
 **Minimum Android: 11 (API 30).** Scoped storage forbids deleting other apps' media directly, so Picwise uses `MediaStore.createTrashRequest` / `createDeleteRequest`: Android shows **one** system confirmation for any number of photos.
 
 - **Move to trash** (default): restorable for 30 days from the phone's _Recently deleted_, then purged by the OS.
 - **Delete permanently**: frees space immediately; can't be undone.
-- Flow (shared by grid and viewer, `useDeletePhotos`): Picwise sheet (trash vs permanent) → Android confirmation → optimistic removal from the shared gallery store + toast. MediaStore's change event then reconciles with a silent reload.
+- Flow (shared by grid, viewer and Review, `removePhotosFlow.ts`): Picwise sheet (trash vs permanent) → Android confirmation → optimistic removal from the shared gallery store + toast. MediaStore's change event then reconciles with a silent reload.
 - If a confirmation result is ever lost (e.g. a dev reload while the dialog was up), the next delete recovers instead of reporting "busy" forever.
 - Grid selection: hold a photo (400 ms, long-press haptic), then drag across visible tiles: only the tiles your finger passes over are selected (starting on a selected tile deselects instead). The list doesn't scroll during a drag; scroll first, then drag-select. Tap toggles; Android back exits selection. Selection lives in `selectionStore` and each tile subscribes to its own flag, so a drag re-renders only the tiles that change.
 

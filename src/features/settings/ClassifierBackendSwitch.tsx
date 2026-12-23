@@ -19,7 +19,8 @@ const OPTIONS: readonly SegmentedOption<ClassifierBackend>[] = [
 ];
 
 /**
- * Dev-only: where the AI model runs, to compare speed on a device. Picking
+ * Dev-only: where the viewer's "Analyze" runs the AI model, to compare speed
+ * on a device. The background scan always uses the CPU. Picking
  * GPU also clears the crash guard, so the GPU is tried again.
  */
 export function ClassifierBackendSwitch() {
@@ -38,7 +39,7 @@ export function ClassifierBackendSwitch() {
       <ListRow
         icon={Cpu}
         title="AI model runs on"
-        subtitle="GPU falls back to the CPU when unavailable"
+        subtitle="For Analyze only: scans always use the CPU, since the GPU stalls the whole phone's display"
       />
       <View style={styles.switcher}>
         <SegmentedControl

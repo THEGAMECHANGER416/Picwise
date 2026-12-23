@@ -14,6 +14,8 @@ import {
   SunMoon,
   Trash2,
 } from '@/components/icons';
+import { rescanAll } from '@/features/scan/scanEngine';
+import { useScanResultsStore } from '@/features/scan/scanResultsStore';
 import { getAppInfo } from '@/lib/appInfo';
 import { logger } from '@/lib/logger';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -22,6 +24,7 @@ import { AiModelSection } from './AiModelSection';
 import { ClassifierBackendSwitch } from './ClassifierBackendSwitch';
 import { ClassifierImageSizeSwitch } from './ClassifierImageSizeSwitch';
 import { PhotoAccessRow } from './PhotoAccessRow';
+import { ScanSection } from './ScanSection';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 type Props = RootStackScreenProps<'Settings'>;
@@ -57,6 +60,8 @@ export function SettingsScreen(_props: Props) {
         />
         <PhotoAccessRow />
       </ListGroup>
+
+      <ScanSection />
 
       <AiModelSection />
 
@@ -105,6 +110,16 @@ function DeveloperSection() {
         icon={RotateCcw}
         title="Replay onboarding"
         onPress={resetOnboarding}
+      />
+      <ListRow
+        icon={RotateCcw}
+        title="Clear scan results"
+        subtitle="Every photo is scanned again"
+        onPress={() => {
+          useScanResultsStore.getState().clear();
+          rescanAll();
+        }}
+        destructive
       />
       <ListRow
         icon={Trash2}

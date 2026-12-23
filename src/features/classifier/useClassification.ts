@@ -1,19 +1,13 @@
 import { useCallback } from 'react';
 import { create } from 'zustand';
 
-import {
-  deleteAnalysisFile,
-  exportPhotoForAnalysis,
-  type Photo,
-} from '@/features/gallery/api/mediaLibrary';
+import type { Photo } from '@/features/gallery/api/mediaLibrary';
 import { type AppError, toAppError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
-import { useSettingsStore } from '@/store/useSettingsStore';
 
-import { type Classification, classifyImage } from './classifier';
-import { IMAGE_SIZES } from './imageSizes';
+import { analyzePhoto } from './analyzePhoto';
+import type { Classification } from './classifier';
 import type { ModelPaths } from './modelManifest';
-import { buildPhotoContext } from './photoContext';
 
 export type ClassificationEntry =
   | { phase: 'preparing' | 'loading-model' | 'analyzing' }
@@ -74,21 +68,10 @@ export const useClassificationStore = create<ClassificationState>()(
           return;
         }
         put(photoId, { phase: 'preparing' });
-        let file: string | null = null;
         try {
-          const { classifierBackend: backend, classifierImageSize: imageSize } =
-            useSettingsStore.getState();
-          // Downscaled natively: fewer pixels = fewer tokens = faster.
-          file = await exportPhotoForAnalysis(
-            photoId,
-            IMAGE_SIZES[imageSize].maxDimension,
-          );
-          const result = await classifyImage(
-            file,
-            buildPhotoContext(photo, Date.now()),
-            { paths, backend, imageSize },
-            phase => put(photoId, { phase }),
-          );
+          const result = await analyzePhoto(photo, paths, {
+            hooks: { onPhase: phase => put(photoId, { phase }) },
+          });
           put(photoId, { phase: 'done', result });
         } catch (error) {
           const appError = toAppError(error, 'CLASSIFY_FAILED');
@@ -97,10 +80,6 @@ export const useClassificationStore = create<ClassificationState>()(
             message: appError.message,
           });
           put(photoId, { phase: 'error', error: appError });
-        } finally {
-          if (file !== null) {
-            await deleteAnalysisFile(file);
-          }
         }
       },
     };

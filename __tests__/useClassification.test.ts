@@ -72,8 +72,8 @@ beforeEach(() => {
 describe('classification store', () => {
   it('exports, classifies, stores the result and deletes the temp file', async () => {
     const phases: string[] = [];
-    classifyImage.mockImplementation(async (_file, _photo, _paths, onPhase) => {
-      onPhase('analyzing');
+    classifyImage.mockImplementation(async (_file, _photo, _paths, hooks) => {
+      hooks.onPhase('analyzing');
       phases.push(entry('7')!.phase);
       return RESULT;
     });
@@ -91,8 +91,8 @@ describe('classification store', () => {
         }),
         hints: expect.objectContaining({ screenshot: true }),
       }),
-      { paths: PATHS, backend: 'gpu', imageSize: 'small' },
-      expect.any(Function),
+      { paths: PATHS, backend: 'cpu', imageSize: 'small' },
+      { onPhase: expect.any(Function) },
     );
     expect(phases).toEqual(['analyzing']);
     expect(entry('7')).toEqual({ phase: 'done', result: RESULT });

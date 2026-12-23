@@ -217,9 +217,13 @@ describe('classifier', () => {
   it('reports the loading phase only when the model is not loaded', async () => {
     initLlama.mockResolvedValue(fakeContext());
     const first: string[] = [];
-    await classifier.classifyImage('/a.jpg', PHOTO, CPU, p => first.push(p));
+    await classifier.classifyImage('/a.jpg', PHOTO, CPU, {
+      onPhase: p => first.push(p),
+    });
     const second: string[] = [];
-    await classifier.classifyImage('/b.jpg', PHOTO, CPU, p => second.push(p));
+    await classifier.classifyImage('/b.jpg', PHOTO, CPU, {
+      onPhase: p => second.push(p),
+    });
     expect(first).toEqual(['loading-model', 'analyzing']);
     expect(second).toEqual(['analyzing']);
   });

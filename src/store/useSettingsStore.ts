@@ -26,6 +26,8 @@ type PersistedSettings = Pick<
   | 'hasCompletedOnboarding'
   | 'classifierBackend'
   | 'classifierImageSize'
+  | 'scanInBackground'
+  | 'pauseOnLowBattery'
 >;
 
 /**
@@ -56,6 +58,12 @@ export function sanitizeSettings(raw: unknown): Partial<PersistedSettings> {
   ) {
     out.classifierImageSize = value.classifierImageSize as ClassifierImageSize;
   }
+  if (typeof value.scanInBackground === 'boolean') {
+    out.scanInBackground = value.scanInBackground;
+  }
+  if (typeof value.pauseOnLowBattery === 'boolean') {
+    out.pauseOnLowBattery = value.pauseOnLowBattery;
+  }
   return out;
 }
 
@@ -64,11 +72,17 @@ interface SettingsState {
   hasCompletedOnboarding: boolean;
   classifierBackend: ClassifierBackend;
   classifierImageSize: ClassifierImageSize;
+  /** Keep scanning while the app is minimized (foreground service). */
+  scanInBackground: boolean;
+  /** Pause the scan on Battery Saver or a low, unplugged battery. */
+  pauseOnLowBattery: boolean;
   setThemePreference: (preference: ThemePreference) => void;
   /** Dev tooling: compare CPU and GPU speed. */
   setClassifierBackend: (backend: ClassifierBackend) => void;
   /** Dev tooling: compare speed and accuracy per image size. */
   setClassifierImageSize: (size: ClassifierImageSize) => void;
+  setScanInBackground: (enabled: boolean) => void;
+  setPauseOnLowBattery: (enabled: boolean) => void;
   completeOnboarding: () => void;
   /** Dev tooling: replay onboarding. */
   resetOnboarding: () => void;
@@ -85,12 +99,17 @@ export const useSettingsStore = create<SettingsState>()(
     set => ({
       themePreference: 'system',
       hasCompletedOnboarding: false,
-      classifierBackend: 'gpu',
+      // The GPU stalls the whole phone's display while it runs the model.
+      classifierBackend: 'cpu',
       classifierImageSize: 'small',
+      scanInBackground: true,
+      pauseOnLowBattery: true,
       setThemePreference: themePreference => set({ themePreference }),
       setClassifierBackend: classifierBackend => set({ classifierBackend }),
       setClassifierImageSize: classifierImageSize =>
         set({ classifierImageSize }),
+      setScanInBackground: scanInBackground => set({ scanInBackground }),
+      setPauseOnLowBattery: pauseOnLowBattery => set({ pauseOnLowBattery }),
       completeOnboarding: () => set({ hasCompletedOnboarding: true }),
       resetOnboarding: () => set({ hasCompletedOnboarding: false }),
     }),
@@ -103,11 +122,15 @@ export const useSettingsStore = create<SettingsState>()(
         hasCompletedOnboarding,
         classifierBackend,
         classifierImageSize,
+        scanInBackground,
+        pauseOnLowBattery,
       }): PersistedSettings => ({
         themePreference,
         hasCompletedOnboarding,
         classifierBackend,
         classifierImageSize,
+        scanInBackground,
+        pauseOnLowBattery,
       }),
       // Future schema changes: transform `persisted` by `version` here.
       // Without a migrate, a version bump would silently reset onboarding.

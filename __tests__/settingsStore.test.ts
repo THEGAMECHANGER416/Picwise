@@ -28,8 +28,10 @@ describe('useSettingsStore', () => {
     expect(persisted.state).toEqual({
       themePreference: 'system',
       hasCompletedOnboarding: true,
-      classifierBackend: 'gpu',
+      classifierBackend: 'cpu',
       classifierImageSize: 'small',
+      scanInBackground: true,
+      pauseOnLowBattery: true,
     });
   });
 });
@@ -47,12 +49,16 @@ describe('sanitizeSettings', () => {
         hasCompletedOnboarding: true,
         classifierBackend: 'cpu',
         classifierImageSize: 'large',
+        scanInBackground: false,
+        pauseOnLowBattery: false,
       }),
     ).toEqual({
       themePreference: 'dark',
       hasCompletedOnboarding: true,
       classifierBackend: 'cpu',
       classifierImageSize: 'large',
+      scanInBackground: false,
+      pauseOnLowBattery: false,
     });
   });
 
@@ -63,6 +69,8 @@ describe('sanitizeSettings', () => {
         hasCompletedOnboarding: 1,
         classifierBackend: 'npu',
         classifierImageSize: 2048,
+        scanInBackground: 'yes',
+        pauseOnLowBattery: 0,
       }),
     ).toEqual({});
     expect(sanitizeSettings(null)).toEqual({});

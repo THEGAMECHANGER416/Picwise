@@ -9,6 +9,8 @@ export interface Spec extends TurboModule {
     versionName: string;
     versionCode: number;
     isDebug: boolean;
+    /** Max clock of each core in kHz, by core index; 0 when unknown. */
+    cpuMaxFrequencies: number[];
   };
 }
 
