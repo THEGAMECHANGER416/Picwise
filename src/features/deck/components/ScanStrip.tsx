@@ -22,11 +22,12 @@ import {
   WandSparkles,
 } from '@/components/icons';
 import { formatMonthShort } from '@/features/scan/months';
-import type { PauseReason, ScanStatus } from '@/features/scan/scanEngine';
+import type { ScanStatus } from '@/features/scan/scanEngine';
 import { formatCount } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import { motion } from '@/theme';
 
+import { PAUSE_COPY } from '../pauseCopy';
 import { useMonthProgress } from '../useMonthProgress';
 
 export interface ScanStripProps {
@@ -34,13 +35,6 @@ export interface ScanStripProps {
   onPause: () => void;
   onResume: () => void;
 }
-
-const PAUSED_TEXT: Record<PauseReason, string> = {
-  user: 'Scan paused',
-  battery: 'Paused to save battery',
-  background: 'Paused while Picwise is closed',
-  error: 'Scan stopped',
-};
 
 /**
  * One quiet line under the header: what the background scan is doing, with
@@ -82,16 +76,17 @@ export const ScanStrip = memo(function ScanStripView({
     );
   }
   if (phase === 'paused' && pauseReason !== null) {
+    const copy = PAUSE_COPY[pauseReason];
     const icon =
-      pauseReason === 'battery'
+      pauseReason === 'power-saving' || pauseReason === 'low-battery'
         ? BatteryLow
         : pauseReason === 'error'
         ? CircleAlert
         : Pause;
     const text =
       pauseReason === 'error' && status.error
-        ? `${PAUSED_TEXT.error} · ${status.error.userMessage}`
-        : PAUSED_TEXT[pauseReason];
+        ? `${copy.short} · ${status.error.userMessage}`
+        : copy.short;
     return (
       <Animated.View
         entering={FadeIn.duration(motion.duration.slow)}
@@ -112,12 +107,8 @@ export const ScanStrip = memo(function ScanStripView({
           >
             {text}
           </Text>
-          {pauseReason === 'user' || pauseReason === 'error' ? (
-            <StripAction
-              label={pauseReason === 'error' ? 'Retry' : 'Resume'}
-              icon={Play}
-              onPress={onResume}
-            />
+          {copy.action !== null ? (
+            <StripAction label={copy.action} icon={Play} onPress={onResume} />
           ) : null}
         </View>
       </Animated.View>

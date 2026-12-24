@@ -5,7 +5,6 @@ import Animated, {
   type SharedValue,
   useAnimatedStyle,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { CachedImage, Icon, Text } from '@/components';
@@ -112,7 +111,7 @@ export const SwipeCard = memo(function SwipeCardView({
       accessibilityLabel={`${
         card.reasons.join(', ') || 'Possible clutter'
       }. ${formatDate(card.photo.takenAt)}`}
-      accessibilityHint="Swipe left to delete, right to keep. Hold to see the whole photo."
+      accessibilityHint="Swipe left to mark for deletion, right to keep. Hold to see the whole photo."
       accessibilityActions={ACCESSIBILITY_ACTIONS}
       onAccessibilityAction={event => {
         if (isTop) {
@@ -131,7 +130,8 @@ export const SwipeCard = memo(function SwipeCardView({
           style={styles.fill}
           resizeMode={CachedImage.resizeMode.cover}
         />
-        <CardScrim />
+        {/* Darkens the bottom so the details read on any photo. */}
+        <View style={styles.scrim} pointerEvents="none" />
         <CardInfo card={card} />
         <Animated.View style={[styles.stamp, styles.keepStamp, keepStampStyle]}>
           <Icon icon={Check} size={18} color="onMedia" strokeWidth={3} />
@@ -153,23 +153,6 @@ export const SwipeCard = memo(function SwipeCardView({
     </Animated.View>
   );
 });
-
-/** Darkens the bottom so the details read on any photo. */
-function CardScrim() {
-  return (
-    <View style={styles.scrim} pointerEvents="none">
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id="cardScrim" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#000000" stopOpacity="0" />
-            <Stop offset="1" stopColor="#000000" stopOpacity="0.72" />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#cardScrim)" />
-      </Svg>
-    </View>
-  );
-}
 
 function CardInfo({ card }: { card: DeckCard }) {
   return (
@@ -231,6 +214,9 @@ const styles = StyleSheet.create(theme => ({
     right: 0,
     bottom: 0,
     height: '45%',
+    // Not an SVG: that kept its first size when the card was resized.
+    backgroundImage:
+      'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.72) 100%)',
   },
   info: {
     position: 'absolute',

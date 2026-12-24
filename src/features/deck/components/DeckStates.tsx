@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Download,
   type LucideIcon,
+  Play,
   Sparkles,
   Trash2,
   WandSparkles,
@@ -25,10 +26,12 @@ import {
 import type { ModelStatus } from '@/features/classifier/api/modelFiles';
 import { describeProgress } from '@/features/classifier/modelStatusText';
 import { formatMonthShort, type MonthKey } from '@/features/scan/months';
+import type { PauseReason } from '@/features/scan/scanEngine';
 import { withAlpha } from '@/lib/color';
 import { formatBytes, formatCount } from '@/lib/format';
 import { motion } from '@/theme';
 
+import { PAUSE_COPY } from '../pauseCopy';
 import { CARD_RADIUS } from './SwipeCard';
 
 /**
@@ -60,31 +63,39 @@ function Panel({
       entering={FadeIn.duration(motion.duration.slow)}
       style={styles.panel}
     >
-      <View style={styles.iconSlot}>
-        {breathing ? <Breath tone={tone} /> : null}
-        <View style={styled.bubble}>
-          <Icon
-            icon={icon}
-            size={30}
-            color={
-              tone === 'success'
-                ? 'success'
-                : tone === 'danger'
-                ? 'dangerText'
-                : 'primaryText'
-            }
-          />
+      {/* Scrolls when it can't fit (short window, large text), so the
+          button never ends up under the deck's own buttons. */}
+      <ScrollView
+        contentContainerStyle={styles.panelContent}
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical={false}
+      >
+        <View style={styles.iconSlot}>
+          {breathing ? <Breath tone={tone} /> : null}
+          <View style={styled.bubble}>
+            <Icon
+              icon={icon}
+              size={30}
+              color={
+                tone === 'success'
+                  ? 'success'
+                  : tone === 'danger'
+                  ? 'dangerText'
+                  : 'primaryText'
+              }
+            />
+          </View>
         </View>
-      </View>
-      <Text variant="title" align="center" accessibilityRole="header">
-        {title}
-      </Text>
-      {message ? (
-        <Text variant="body" color="secondary" align="center">
-          {message}
+        <Text variant="title" align="center" accessibilityRole="header">
+          {title}
         </Text>
-      ) : null}
-      {children ? <View style={styles.actions}>{children}</View> : null}
+        {message ? (
+          <Text variant="body" color="secondary" align="center">
+            {message}
+          </Text>
+        ) : null}
+        {children ? <View style={styles.actions}>{children}</View> : null}
+      </ScrollView>
     </Animated.View>
   );
 }
@@ -183,19 +194,37 @@ export function ScanningState({
   );
 }
 
-export function WaitingState({
+/** The scan is paused before this month was done: why, and how to go on. */
+export function PausedState({
   month,
-  message,
+  started,
+  reason,
+  errorMessage,
+  onResume,
 }: {
   month: MonthKey;
-  message: string;
+  /** Part of the month is scanned already. */
+  started: boolean;
+  reason: PauseReason;
+  errorMessage?: string;
+  onResume: () => void;
 }) {
+  const { long, action } = PAUSE_COPY[reason];
+  const name = formatMonthShort(month);
   return (
     <Panel
       icon={Sparkles}
-      title={`${formatMonthShort(month)} isn't scanned yet`}
-      message={message}
-    />
+      title={
+        started
+          ? `${name} isn't fully scanned yet`
+          : `${name} isn't scanned yet`
+      }
+      message={errorMessage ?? long}
+    >
+      {action !== null ? (
+        <Button label={action} icon={Play} size="lg" onPress={onResume} />
+      ) : null}
+    </Panel>
   );
 }
 
@@ -266,14 +295,19 @@ const BUBBLE = 76;
 const styles = StyleSheet.create(theme => ({
   panel: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xxl,
+    overflow: 'hidden',
     borderRadius: CARD_RADIUS,
     backgroundColor: theme.colors.surfaceMuted,
     borderWidth: 1,
     borderColor: theme.colors.border,
+  },
+  panelContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xxl,
+    paddingVertical: theme.spacing.lg,
   },
   iconSlot: {
     width: BUBBLE,

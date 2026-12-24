@@ -59,7 +59,8 @@ export interface CardStackProps {
   /** The card that should fly back in (just undone), if any. */
   entering: { id: string; from: SwipeDirection } | null;
   onSwiped: (card: DeckCard, direction: SwipeDirection) => void;
-  onPeek: (card: DeckCard | null) => void;
+  /** A card was held: show it whole. */
+  onPeek: (card: DeckCard) => void;
 }
 
 /** Photos decoded ahead of the mounted cards. */
@@ -93,8 +94,6 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
     const grabbed = useSharedValue({ x: 0, y: 0 });
     /** Past the commit distance (for the one-time haptic). */
     const armed = useSharedValue(false);
-    /** A card is held open (peek), to close on any release. */
-    const peeking = useSharedValue(false);
 
     /** Swiped cards still flying out (already gone from `cards`). */
     // A ref, not state: it must already hold a swiped card in the render
@@ -204,12 +203,11 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       leaving.current = leaving.current.filter(c => c.photo.id !== id);
       rerender();
     }, []);
-    const handlePeek = useCallback((id: string | null) => {
-      latest.current.onPeek(
-        id === null
-          ? null
-          : latest.current.cards.find(c => c.photo.id === id) ?? null,
-      );
+    const handlePeek = useCallback((id: string) => {
+      const card = latest.current.cards.find(c => c.photo.id === id);
+      if (card !== undefined) {
+        latest.current.onPeek(card);
+      }
     }, []);
 
     const { gesture, swipeTop } = useMemo(() => {
@@ -330,17 +328,8 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
         .onStart(() => {
           const index = topMotionIndex(pool, order.value);
           if (index >= 0) {
-            peeking.value = true;
             scheduleOnRN(haptics.longPress);
             scheduleOnRN(handlePeek, pool[index]!.id.value);
-          }
-        })
-        // On any release: a finger that drifts while holding cancels the
-        // press instead of ending it, and the peek must still close.
-        .onFinalize(() => {
-          if (peeking.value) {
-            peeking.value = false;
-            scheduleOnRN(handlePeek, null);
           }
         });
 
@@ -351,7 +340,6 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       dragging,
       grabbed,
       armed,
-      peeking,
       glow,
       width,
       threshold,

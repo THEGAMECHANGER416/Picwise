@@ -45,7 +45,7 @@ export function ScanSection() {
       <ListRow
         icon={BatteryLow}
         title="Pause on low battery"
-        subtitle="With Battery Saver on, or under 15% and unplugged"
+        subtitle="When unplugged, at 15% or less or with power saving on"
         toggle={{ value: pauseOnLowBattery, onChange: setPauseOnLowBattery }}
       />
       <ListRow

@@ -212,7 +212,10 @@ describe('scan engine', () => {
     configureScan({ paths: PATHS, canRead: true });
     await settle();
     // The first photo may have started before the power state arrived.
-    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'battery' });
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
     const before = analyze.mock.calls.length;
     expect(before).toBeLessThan(2);
 
@@ -226,7 +229,93 @@ describe('scan engine', () => {
     expect(new Set(scannedIds())).toEqual(new Set(['a', 'b']));
   });
 
-  it('pauses on Battery Saver', async () => {
+  it('scans while plugged in, even with power saving on', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    await settle();
+    powerListener()({ batteryLevel: 68, charging: true, powerSave: true });
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(status().phase).toBe('done');
+    expect(scannedIds()).toEqual(['a']);
+  });
+
+  it('"Scan anyway" overrides power saving, but a low battery asks again', async () => {
+    setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+    let finishFirst: (value: Classification) => void = () => undefined;
+    analyze.mockImplementationOnce(
+      () => new Promise(resolve => (finishFirst = resolve)),
+    );
+    startScanEngine();
+    await settle();
+    powerListener()({ batteryLevel: 50, charging: false, powerSave: true });
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(analyze).not.toHaveBeenCalled();
+
+    resumeScan();
+    await settle();
+    // A level change with the same reason keeps the override.
+    powerListener()({ batteryLevel: 49, charging: false, powerSave: true });
+    await settle();
+    expect(status().phase).toBe('scanning');
+
+    powerListener()({ batteryLevel: 15, charging: false, powerSave: true });
+    finishFirst(RESULT);
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
+    expect(scannedIds()).toHaveLength(1);
+
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done');
+  });
+
+  it('forgets "Scan anyway" once the phone was plugged in', async () => {
+    startScanEngine();
+    await settle();
+    const saving = { batteryLevel: 50, charging: false, powerSave: true };
+    powerListener()(saving);
+    configureScan({ paths: PATHS, canRead: true });
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done'); // nothing to scan
+    powerListener()({ ...saving, charging: true });
+    powerListener()(saving);
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'power-saving',
+    });
+  });
+
+  it('Resume after a manual pause does not override a low battery', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    await settle();
+    pauseScan();
+    configureScan({ paths: PATHS, canRead: true });
+    powerListener()({ batteryLevel: 10, charging: false, powerSave: false });
+    await settle();
+    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'user' });
+
+    resumeScan();
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
+    expect(analyze).not.toHaveBeenCalled();
+
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done');
+  });
+
+  it('pauses on power saving when unplugged', async () => {
     setLibrary([photo('a', MARCH)]);
     startScanEngine();
     await settle();
@@ -237,7 +326,10 @@ describe('scan engine', () => {
     });
     configureScan({ paths: PATHS, canRead: true });
     await settle();
-    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'battery' });
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'power-saving',
+    });
     expect(analyze).not.toHaveBeenCalled();
   });
 

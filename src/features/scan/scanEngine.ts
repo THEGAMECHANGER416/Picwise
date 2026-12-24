@@ -83,7 +83,10 @@ export type ScanPhase =
   | 'paused'
   | 'done';
 
-export type PauseReason = 'user' | 'battery' | 'background' | 'error';
+/** Pauses that protect the battery; the user can scan anyway (resumeScan). */
+export type PowerPauseReason = 'power-saving' | 'low-battery';
+
+export type PauseReason = 'user' | 'background' | 'error' | PowerPauseReason;
 
 export interface ScanStatus {
   phase: ScanPhase;
@@ -107,7 +110,7 @@ export const SCAN_BACKEND: ClassifierBackend = 'cpu';
 
 /** In a row, after which the scan pauses (one bad photo is just skipped). */
 export const MAX_CONSECUTIVE_FAILURES = 5;
-/** Battery at or under this (and not charging) pauses the scan. */
+/** Battery at or under this (and not plugged in) pauses the scan. */
 export const LOW_BATTERY_PERCENT = 15;
 /** The notification is updated at most this often. */
 export const NOTIFICATION_INTERVAL_MS = 1_000;
@@ -135,6 +138,12 @@ const UNKNOWN_POWER: PowerState = {
   powerSave: false,
 };
 let power: PowerState = UNKNOWN_POWER;
+/**
+ * The battery pause the user chose to scan through ("Scan anyway"). Holds
+ * only while that same reason applies: plugging in clears it, and a low
+ * battery asks again even if power saving was already overridden.
+ */
+let powerOverride: PowerPauseReason | null = null;
 
 // ----------------------------------------------------------------- state
 
@@ -163,16 +172,27 @@ function publish(patch: Partial<ScanStatus>) {
   useScanStatus.setState(patch);
 }
 
-function lowBattery(): boolean {
-  if (!useSettingsStore.getState().pauseOnLowBattery) {
-    return false;
+/**
+ * Why the battery needs protecting right now, or null. Never while plugged
+ * in: power saving can stay on during charging (Samsung keeps it on up to
+ * 90%), but there is no battery to save then.
+ */
+function powerConcern(): PowerPauseReason | null {
+  if (!useSettingsStore.getState().pauseOnLowBattery || power.charging) {
+    return null;
   }
-  return (
-    power.powerSave ||
-    (power.batteryLevel >= 0 &&
-      power.batteryLevel <= LOW_BATTERY_PERCENT &&
-      !power.charging)
-  );
+  if (power.batteryLevel >= 0 && power.batteryLevel <= LOW_BATTERY_PERCENT) {
+    return 'low-battery';
+  }
+  return power.powerSave ? 'power-saving' : null;
+}
+
+function setPower(state: PowerState) {
+  power = state;
+  if (powerConcern() !== powerOverride) {
+    powerOverride = null;
+  }
+  wake();
 }
 
 /** Why the loop can't run right now, or null. */
@@ -189,8 +209,9 @@ function blocker(): Pick<ScanStatus, 'phase' | 'pauseReason'> | null {
   if (failurePaused) {
     return { phase: 'paused', pauseReason: 'error' };
   }
-  if (lowBattery()) {
-    return { phase: 'paused', pauseReason: 'battery' };
+  const concern = powerConcern();
+  if (concern !== null && concern !== powerOverride) {
+    return { phase: 'paused', pauseReason: concern };
   }
   if (!appActive && !serviceRunning) {
     return { phase: 'paused', pauseReason: 'background' };
@@ -606,10 +627,7 @@ export function startScanEngine(): void {
   teardown.push(
     subscribeToScanService({
       onPauseRequested: () => pauseScan(),
-      onPowerStateChanged: state => {
-        power = state;
-        wake();
-      },
+      onPowerStateChanged: setPower,
       onServiceStopped: reason => {
         logger.warn('Scan service stopped by the system', { reason });
         serviceRunning = false;
@@ -618,10 +636,7 @@ export function startScanEngine(): void {
       },
     }),
   );
-  getPowerState().then(state => {
-    power = state;
-    wake();
-  });
+  getPowerState().then(setPower);
   // Settings that change what the loop may do.
   teardown.push(
     useSettingsStore.subscribe((state, previous) => {
@@ -633,6 +648,7 @@ export function startScanEngine(): void {
         }
       }
       if (state.pauseOnLowBattery !== previous.pauseOnLowBattery) {
+        powerOverride = null;
         wake();
       }
     }),
@@ -672,9 +688,17 @@ export function pauseScan(): void {
   }
 }
 
-/** Resumes after a pause (also retries after an error). */
+/**
+ * The user asked to scan now: resumes after a pause, retries after an error,
+ * or overrides the battery pause on screen ("Scan anyway"). A battery concern
+ * hidden behind another pause is not overridden: the user was never told.
+ */
 export function resumeScan(): void {
   userPaused = false;
+  const concern = powerConcern();
+  if (concern !== null && useScanStatus.getState().pauseReason === concern) {
+    powerOverride = concern;
+  }
   if (failurePaused) {
     failurePaused = false;
     consecutiveFailures = 0;
@@ -712,6 +736,7 @@ export function resetScanEngineForTests(): void {
   failurePaused = false;
   appActive = true;
   power = UNKNOWN_POWER;
+  powerOverride = null;
   dropPrefetch();
   loopRunning = false;
   generation = 0;

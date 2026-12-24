@@ -14,6 +14,7 @@ import {
 export type NativePowerState = {
   /** 0–100, or -1 when unknown. */
   batteryLevel: number;
+  /** Plugged in, even when the battery isn't filling (e.g. an 80% limit). */
   charging: boolean;
   /** Battery Saver is on. */
   powerSave: boolean;

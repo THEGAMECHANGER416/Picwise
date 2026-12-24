@@ -41,7 +41,7 @@ export const DeckActionBar = memo(function DeckActionBarView({
       <RoundButton
         icon={X}
         tone="delete"
-        label="Delete"
+        label="Mark for deletion"
         size="lg"
         glow={values.glow}
         sign={-1}
@@ -149,7 +149,6 @@ const styles = StyleSheet.create(theme => ({
     alignItems: 'center',
     justifyContent: 'center',
     gap: theme.spacing.xxl,
-    paddingVertical: theme.spacing.lg,
   },
   button: {
     alignItems: 'center',

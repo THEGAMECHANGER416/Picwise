@@ -42,7 +42,7 @@ export function FreedCelebration({
   const breathe = useSharedValue(0);
 
   useEffect(() => {
-    bloom.value = withSpring(1, { damping: 14, stiffness: 120 });
+    bloom.value = withSpring(1, { damping: 18, stiffness: 120, mass: 1 });
     if (!reduceMotion) {
       breathe.value = withDelay(
         600,

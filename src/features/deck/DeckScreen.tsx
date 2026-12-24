@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { BackHandler, type LayoutChangeEvent, View } from 'react-native';
+import { type LayoutChangeEvent, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 import { useShallow } from 'zustand/react/shallow';
@@ -41,16 +41,24 @@ import { DeckHeader } from './components/DeckHeader';
 import {
   ModelNeededState,
   MonthDoneState,
+  PausedState,
   ScanningState,
-  WaitingState,
 } from './components/DeckStates';
 import { EdgeGlow } from './components/EdgeGlow';
 import { MonthSheet } from './components/MonthSheet';
-import { PeekOverlay } from './components/PeekOverlay';
+import {
+  type Peek,
+  type PeekGeometry,
+  PeekOverlay,
+} from './components/PeekOverlay';
 import { ReviewBar } from './components/ReviewBar';
 import { ScanStrip } from './components/ScanStrip';
 import { type DeckCard, pendingClutter } from './deckModel';
-import type { SwipeDirection, SwipeValues } from './swipeMotion';
+import {
+  STACK_LAYOUT,
+  type SwipeDirection,
+  type SwipeValues,
+} from './swipeMotion';
 import { useDeck } from './useDeck';
 import { useMonthProgress } from './useMonthProgress';
 
@@ -58,6 +66,10 @@ type Props = RootStackScreenProps<'Deck'>;
 
 /** Card size: the free space, at most a 3:4 portrait. */
 const CARD_ASPECT = 3 / 4;
+/** Least height for the buttons and the stacked cards peeking out above. */
+const MIN_CONTROLS_HEIGHT = 136;
+/** In a very short window (landscape, split screen): never zero or negative. */
+const MIN_CARD_HEIGHT = 96;
 
 function useSwipeValues(): SwipeValues {
   const glow = useSharedValue(0);
@@ -158,7 +170,6 @@ export function DeckScreen({ navigation }: Props) {
     id: string;
     from: SwipeDirection;
   } | null>(null);
-  const [peek, setPeek] = useState<DeckCard | null>(null);
 
   const { decide, undo: undoLast } = deck;
   const onSwiped = useCallback(
@@ -183,7 +194,7 @@ export function DeckScreen({ navigation }: Props) {
   const [area, setArea] = useState<{ width: number; height: number } | null>(
     null,
   );
-  const onStageLayout = useCallback((event: LayoutChangeEvent) => {
+  const onBodyLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setArea(previous =>
       previous?.width === width && previous.height === height
@@ -195,10 +206,54 @@ export function DeckScreen({ navigation }: Props) {
     if (area === null) {
       return null;
     }
-    // Room below for the stacked cards peeking out.
-    const height = Math.min(area.height - 36, area.width / CARD_ASPECT);
+    const height = Math.min(
+      Math.max(MIN_CARD_HEIGHT, area.height - MIN_CONTROLS_HEIGHT),
+      area.width / CARD_ASPECT,
+    );
     return { width: Math.min(area.width, height * CARD_ASPECT), height };
   }, [area]);
+
+  // ---- peek (the whole photo, full screen) ---------------------------------
+  const [peek, setPeek] = useState<Peek | null>(null);
+  const root = useRef<React.ComponentRef<typeof View>>(null);
+  const stage = useRef<React.ComponentRef<typeof View>>(null);
+  const measureCard = useCallback(
+    (done: (geometry: PeekGeometry | null) => void) => {
+      const rootView = root.current;
+      const stageView = stage.current;
+      if (rootView === null || stageView === null || cardSize === null) {
+        done(null);
+        return;
+      }
+      rootView.measure((_x, _y, width, height) =>
+        // The card is centered in the stage, at its top.
+        stageView.measureLayout(
+          rootView,
+          (x, y, stageWidth) =>
+            done({
+              frame: {
+                x: x + (stageWidth - cardSize.width) / 2,
+                y,
+                ...cardSize,
+              },
+              screen: { width, height },
+            }),
+          () => done(null),
+        ),
+      );
+    },
+    [cardSize],
+  );
+  const openPeek = useCallback(
+    (card: DeckCard) =>
+      measureCard(geometry => {
+        if (geometry !== null) {
+          setPeek({ card, ...geometry });
+        }
+      }),
+    [measureCard],
+  );
+  const closePeek = useCallback(() => setPeek(null), []);
 
   // ---- sheets & navigation -------------------------------------------------
   const [monthSheet, setMonthSheet] = useState(false);
@@ -242,18 +297,6 @@ export function DeckScreen({ navigation }: Props) {
     }
     return bytes;
   }, [marked]);
-
-  // Back closes a peek that is open, instead of leaving the app.
-  useEffect(() => {
-    if (peek === null) {
-      return;
-    }
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPeek(null);
-      return true;
-    });
-    return () => sub.remove();
-  }, [peek]);
 
   const hasCards = deck.cards.length > 0;
   // A month with no photos left (all deleted) is no longer listed: it is
@@ -304,11 +347,16 @@ export function DeckScreen({ navigation }: Props) {
           onDownload={() => setDownloadSheet(true)}
         />
       );
-    } else if (scan.phase === 'paused') {
+    } else if (scan.phase === 'paused' && scan.pauseReason !== null) {
       empty = (
-        <WaitingState
+        <PausedState
           month={month}
-          message="The scan is paused. It picks up right where it left off."
+          started={(progress?.done ?? 0) > 0}
+          reason={scan.pauseReason}
+          errorMessage={
+            scan.pauseReason === 'error' ? scan.error?.userMessage : undefined
+          }
+          onResume={resumeScan}
         />
       );
     } else {
@@ -323,69 +371,98 @@ export function DeckScreen({ navigation }: Props) {
   }
 
   return (
-    <View style={styles.root}>
-      <Screen>
-        <DeckHeader
-          month={month}
-          markedCount={marked.size}
-          onPickMonth={openMonthSheet}
-          onReview={openReview}
-          onOpenGallery={showGallery}
-          onOpenSettings={showSettings}
-        />
-        <ScanStrip status={scan} onPause={pauseScan} onResume={resumeScan} />
-        {months !== null && months.length === 0 ? (
-          <EmptyState
-            icon={Images}
-            title="No photos yet"
-            message="Photos you take or save show up here, ready to sort."
+    <View ref={root} style={styles.root} collapsable={false}>
+      {/* Behind an open peek, screen readers must not reach the deck. */}
+      <View
+        style={styles.content}
+        importantForAccessibility={
+          peek !== null ? 'no-hide-descendants' : 'auto'
+        }
+      >
+        <Screen>
+          <DeckHeader
+            month={month}
+            onPickMonth={openMonthSheet}
+            onOpenGallery={showGallery}
+            onOpenSettings={showSettings}
           />
-        ) : (
-          <>
-            <View style={styles.stage} onLayout={onStageLayout}>
-              {cardSize === null || months === null || month === null ? (
-                <Skeleton width="100%" height="100%" radius="xl" />
-              ) : (
-                <>
-                  {hasCards ? null : (
-                    <View style={[styles.emptySlot, cardSize]}>{empty}</View>
-                  )}
-                  {/* Stays mounted with no card left: the last one still
+          <ScanStrip status={scan} onPause={pauseScan} onResume={resumeScan} />
+          {months !== null && months.length === 0 ? (
+            <EmptyState
+              icon={Images}
+              title="No photos yet"
+              message="Photos you take or save show up here, ready to sort."
+            />
+          ) : (
+            <>
+              <View style={styles.body} onLayout={onBodyLayout}>
+                <View
+                  ref={stage}
+                  collapsable={false}
+                  style={[
+                    styles.stage,
+                    cardSize !== null
+                      ? { height: cardSize.height }
+                      : styles.stageUnmeasured,
+                  ]}
+                >
+                  {cardSize === null || months === null || month === null ? (
+                    <Skeleton width="100%" height="100%" radius="xl" />
+                  ) : (
+                    <>
+                      {hasCards ? null : (
+                        <View style={[styles.emptySlot, cardSize]}>
+                          {empty}
+                        </View>
+                      )}
+                      {/* Stays mounted with no card left: the last one still
                       flies out over what comes next. */}
-                  <CardStack
-                    ref={stack}
-                    cards={deck.cards}
-                    width={cardSize.width}
-                    height={cardSize.height}
+                      <CardStack
+                        ref={stack}
+                        cards={deck.cards}
+                        width={cardSize.width}
+                        height={cardSize.height}
+                        values={values}
+                        entering={entering}
+                        onSwiped={onSwiped}
+                        onPeek={openPeek}
+                      />
+                    </>
+                  )}
+                </View>
+                {/* The space the card leaves, shared evenly around the buttons. */}
+                <View style={cardSize !== null && styles.controls}>
+                  <DeckActionBar
                     values={values}
-                    entering={entering}
-                    onSwiped={onSwiped}
-                    onPeek={setPeek}
+                    canUndo={deck.canUndo}
+                    disabled={!hasCards}
+                    onDelete={swipeLeft}
+                    onKeep={swipeRight}
+                    onUndo={undo}
                   />
-                </>
-              )}
-            </View>
-            <DeckActionBar
-              values={values}
-              canUndo={deck.canUndo}
-              disabled={!hasCards}
-              onDelete={swipeLeft}
-              onKeep={swipeRight}
-              onUndo={undo}
-            />
-            <ReviewBar
-              count={marked.size}
-              bytes={markedBytes}
-              // The month-done panel has its own, bigger Review button.
-              hidden={!hasCards && monthComplete && markedHere.count > 0}
-              onReview={openReview}
-            />
-          </>
-        )}
-      </Screen>
+                </View>
+              </View>
+              <ReviewBar
+                marked={marked}
+                bytes={markedBytes}
+                showHint={hasCards}
+                // The month-done panel has its own, bigger Review button. Still
+                // shown when other months add to the total it mentions.
+                hidden={
+                  !hasCards &&
+                  monthComplete &&
+                  markedHere.count > 0 &&
+                  markedHere.count === marked.size
+                }
+                onReview={openReview}
+              />
+            </>
+          )}
+        </Screen>
+      </View>
       {/* Over the content, touch-through: a tint rising from the edges. */}
       <EdgeGlow values={values} />
-      <PeekOverlay card={peek} />
+      <PeekOverlay peek={peek} measure={measureCard} onClosed={closePeek} />
       {months !== null ? (
         <MonthSheet
           visible={monthSheet}
@@ -406,15 +483,23 @@ export function DeckScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create(theme => ({
   root: { flex: 1, backgroundColor: theme.colors.background },
+  content: { flex: 1 },
   noAccess: {
     paddingHorizontal: theme.spacing.lg,
     paddingTop: theme.spacing.sm,
   },
-  stage: {
+  body: {
     flex: 1,
-    marginTop: theme.spacing.md,
+    marginTop: theme.spacing.xxl,
     marginHorizontal: theme.spacing.lg,
-    alignItems: 'center',
+  },
+  stage: { alignItems: 'center' },
+  stageUnmeasured: { flex: 1 },
+  controls: {
+    flex: 1,
+    justifyContent: 'center',
+    // The next card peeks out below the top one: center under it.
+    paddingTop: STACK_LAYOUT[1].translateY,
   },
   emptySlot: { alignSelf: 'center' },
 }));

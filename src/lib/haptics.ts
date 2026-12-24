@@ -6,11 +6,18 @@ const options = {
   ignoreAndroidSystemSettings: false,
 } as const;
 
-/** Single choke point for haptics so an in-app toggle can be added later. */
+/**
+ * Single choke point for haptics so an in-app toggle can be added later.
+ * Phones with a simple motor get plain pulses; the library's were too short
+ * to feel, see patches/README.md.
+ */
 export const haptics = {
   light: () => HapticFeedback.trigger('impactLight', options),
-  /** Android's standard long-press buzz (HapticFeedbackConstants.LONG_PRESS). */
-  longPress: () => HapticFeedback.trigger('longPress', options),
+  /**
+   * Not 'longPress': that goes through View.performHapticFeedback, which
+   * phones without built-in haptic effects may silently ignore.
+   */
+  longPress: () => HapticFeedback.trigger('impactMedium', options),
   selection: () => HapticFeedback.trigger('selection', options),
   success: () => HapticFeedback.trigger('notificationSuccess', options),
   warning: () => HapticFeedback.trigger('notificationWarning', options),

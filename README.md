@@ -146,9 +146,10 @@ Picwise's own native code lives in the app (no separate library):
 
 ## The swipe deck (home)
 
-The app opens on a deck of the month's likely clutter. Swipe **left** to mark a photo for deletion, **right** to keep it (or use the buttons). Hold a card to see the whole photo. Undo walks back this session's swipes.
+The app opens on a deck of the month's likely clutter. Swipe **left** to mark a photo for deletion, **right** to keep it (or use the buttons). Hold a card to see the whole photo: the card grows to full screen (`PeekOverlay`) and stays open until closed (✕, a tap, or back). Undo walks back this session's swipes.
 
-- Nothing is deleted while swiping. Marked photos wait in **Review** (the red chip in the header), where tapping one keeps it after all and one **Delete** sends them all to a single Android confirmation.
+- Nothing is deleted while swiping. Marked photos wait in **Review**, opened from the tray under the buttons (`ReviewBar`: the latest picks, "Not deleted yet" and a Review button; before the first pick it explains swiping left). There, tapping one keeps it after all and one **Delete** sends them all to a single Android confirmation.
+- Review slides in with placeholder tiles; its grid mounts after the transition (`useTransitionDone`) and fades in. Drawing a photo grid for the first time takes longer than the ~200 ms native slide and would swallow it. Keep the tiles free of SVG icons for the same reason.
 - Kept photos never come back (Settings → _Show kept photos again_).
 - Order: strongest clutter first. Photos found while you swipe are appended at the end, so the card under your finger never changes. An undone card returns on top.
 - Motion runs on the UI thread (Reanimated + Gesture Handler). One shared drag value drives the tilt, the green/red card glow and stamp, the edge wash, the growing button and the cards rising behind. The value is tagged with the id of the card that owns it, so a card that just moved up never reads the previous card's drag (`swipeMotion.ts`, `SwipeCard.tsx`).
@@ -163,7 +164,7 @@ The app opens on a deck of the month's likely clutter. Swipe **left** to mark a 
   - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask), using the core clocks that `AppInfoModule` reports.
   - `interactionGate.ts`: no model step starts while a finger is on a card, or for 450 ms after (the fly-out). A step already running finishes.
   - Results are scored once per record and day (`scoreRecord` memo). The deck keeps the same card objects, and only the scan strip re-renders as each photo is scanned.
-- **Waits** without spinning for photo access, the AI model, a resume, the battery (Battery Saver, or ≤ 15% unplugged; toggle in Settings) and the foreground.
+- **Waits** without spinning for photo access, the AI model, a resume, the battery (only while unplugged: power saving on, or ≤ 15%; toggle in Settings) and the foreground. Battery pauses offer _Scan anyway_, which holds until that reason changes (e.g. plugging in, or power saving turning into a low battery).
 - **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
   1. `ScanService`, a foreground service (`mediaProcessing` on Android 15+, `dataSync` before that, and as a fallback), keeps the process alive with a progress notification that has a Pause action. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
   2. A headless task (`PicwiseScanKeepAlive`, registered in `index.js`) runs in the existing JS runtime and keeps timers alive until the scan stops.
