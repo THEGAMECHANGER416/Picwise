@@ -54,22 +54,21 @@ export function ReviewScreen({ navigation }: Props) {
 
   const unmark = useCallback((entry: MarkedPhoto) => {
     haptics.selection();
-    useDecisionsStore.getState().unmark(entry.photo.id);
-    toast.show('Kept · back in its month');
+    useDecisionsStore.getState().undecide([entry.photo.id]);
+    toast.show('Taken off the list');
   }, []);
 
   const keepAll = useCallback(() => {
     Alert.alert(
       'Keep all of these?',
-      'They go back to their months, so you can swipe them again.',
+      'They come back in a later batch, so you can swipe them again.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Keep all',
           onPress: () => {
-            const { unmark: unmarkOne, marked: current } =
-              useDecisionsStore.getState();
-            [...current.keys()].forEach(unmarkOne);
+            const { undecide, marked: current } = useDecisionsStore.getState();
+            undecide(current.keys());
           },
         },
       ],

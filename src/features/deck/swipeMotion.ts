@@ -18,6 +18,9 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Corner radius of the cards, and of what takes their place. */
+export const CARD_RADIUS = 28;
+
 /** Past this share of the card width, a release commits the swipe. */
 export const COMMIT_FRACTION = 0.24;
 /** A flick faster than this (px/s) commits regardless of distance. */
@@ -69,6 +72,23 @@ export const POOL_SIZE = MOUNTED_CARDS + 4;
 
 export type SwipeDirection = 'left' | 'right';
 
+/** The colours a side can have (cards/swipeSides.ts maps them to the theme). */
+export const SWIPE_TONES = ['danger', 'success', 'brand'] as const;
+export type SwipeTone = (typeof SWIPE_TONES)[number];
+export type SideTones = Readonly<Record<SwipeDirection, SwipeTone>>;
+
+/** What the gesture must know about a card, on the UI thread. */
+export interface CardTraits {
+  tones: SideTones;
+  /** Holding it opens the peek. */
+  peekable: boolean;
+}
+
+const PHOTO_TRAITS: CardTraits = {
+  tones: { left: 'danger', right: 'success' },
+  peekable: true,
+};
+
 /** Shared with the edge glow and the action bar. */
 export interface SwipeValues {
   /**
@@ -76,6 +96,8 @@ export interface SwipeValues {
    * at the commit distance; fades out on commit.
    */
   glow: SharedValue<number>;
+  /** The side colours of the card `glow` belongs to. */
+  tones: SharedValue<SideTones>;
 }
 
 /**
@@ -84,7 +106,7 @@ export interface SwipeValues {
  * whichever card is on top without waiting for React.
  */
 export interface CardMotion {
-  /** Photo id of the card using it; '' when free. */
+  /** Id of the card using it; '' when free. */
   id: SharedValue<string>;
   x: SharedValue<number>;
   y: SharedValue<number>;
@@ -92,6 +114,7 @@ export interface CardMotion {
   gone: SharedValue<boolean>;
   /** Flying back in after an undo: no glow or stamp (it isn't being judged). */
   returning: SharedValue<boolean>;
+  traits: SharedValue<CardTraits>;
 }
 
 export function createMotionPool(size: number = POOL_SIZE): CardMotion[] {
@@ -101,6 +124,7 @@ export function createMotionPool(size: number = POOL_SIZE): CardMotion[] {
     y: makeMutable(0),
     gone: makeMutable(false),
     returning: makeMutable(false),
+    traits: makeMutable(PHOTO_TRAITS),
   }));
 }
 

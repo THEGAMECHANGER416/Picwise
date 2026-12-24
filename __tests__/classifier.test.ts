@@ -11,6 +11,7 @@ const CPU = { paths: PATHS, backend: 'cpu', imageSize: 'small' } as const;
 const GPU = { paths: PATHS, backend: 'gpu', imageSize: 'small' } as const;
 
 const PHOTO: PhotoContext = {
+  sizeBytes: 300_000,
   state: {
     file_name: 'IMG-20230101-WA0001.jpg',
     album: 'WhatsApp Images',

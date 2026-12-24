@@ -97,10 +97,11 @@ npm run android    # terminal 2 – build, install & launch on the connected pho
 
 ```
 src/
+  config/         clutterConfig.ts: every number that shapes the clutter flow
   app/            App root, navigation (stack + typed routes), errors/ (boundaries, global handler)
   features/       One folder per feature (screens, hooks, feature stores)
-    deck/           Home: the swipe deck (cards, glows, month picker) and Review (batch delete)
-    scan/           Background clutter scan: engine, results + decisions stores; api/ wraps the scan service
+    deck/           Home: the swipe deck and Review; batch/ (rules, store, hooks), components/states/ (no-card panels)
+    scan/           Background clutter scan: engine and its parts, results + decisions stores; api/ wraps the scan service
     classifier/     On-device AI model: download, classify, clutter scoring
     gallery/        Grid, viewer, selection, delete flow; api/ wraps the native media module
     onboarding/     Welcome + photo access
@@ -146,24 +147,40 @@ Picwise's own native code lives in the app (no separate library):
 
 ## The swipe deck (home)
 
-The app opens on a deck of the month's likely clutter. Swipe **left** to mark a photo for deletion, **right** to keep it (or use the buttons). Hold a card to see the whole photo: the card grows to full screen (`PeekOverlay`) and stays open until closed (✕, a tap, or back). Undo walks back this session's swipes.
+The app opens on a deck of the clutter that takes the most space. Swipe **left** to mark a photo for deletion, **right** to keep it (or use the buttons). Hold a card to see the whole photo: the card grows to full screen (`PeekOverlay`) and stays open until closed (✕, a tap, or back). Undo walks back the swipes of the open batch, then the checkpoint before it and that batch's swipes (one batch back, also after a restart).
 
+- **Batches** (`deck/batch/`): cards come 20 at a time (`firstSize` can make the first batch smaller). While a batch fills, `LiveScanState` shows the photo being checked and the real progress, with Pause. Full: the batch opens, largest first, and never changes order, while the scan fills the next one (`ScanStrip`). The last card of a batch is a checkpoint: swipe it left to keep going, right to review what was picked. The next batch's cards already lie under it if it can open; they stay in place when the scan finds more.
+- **Kinds of cards** (`deck/cards/`): `DeckCard` is a union (`photo`, `checkpoint`). The stack, gesture, glow, buttons and undo treat all kinds alike and read the differences from `cardKinds.ts` (what the card shows, hold to peek, screen reader texts) and `swipeSides.ts` (what each side does: label, stamp, icon, colour). To add a kind (an ad, say): its type in `deckCard.ts`, an entry in both files, where it goes in the list and what a swipe does in `useDeck`. If swiping it away must be remembered, that has to be stored too: the batch store only keeps photos and the last checkpoint. TypeScript points at most missing places.
+- `deckPhase()` (`batchModel.ts`, pure) decides what the deck shows; `DeckState` maps each phase to its panel. If the scan is paused, finished or has no model, what was found can be swiped without waiting for a full batch.
+- The open batch is persisted (`batchStore`), so a restart continues it. Photos deleted meanwhile drop out; photos taken off the list in Review come back in a later batch.
 - Nothing is deleted while swiping. Marked photos wait in **Review**, opened from the tray under the buttons (`ReviewBar`: the latest picks, "Not deleted yet" and a Review button; before the first pick it explains swiping left). There, tapping one keeps it after all and one **Delete** sends them all to a single Android confirmation.
 - Review slides in with placeholder tiles; its grid mounts after the transition (`useTransitionDone`) and fades in. Drawing a photo grid for the first time takes longer than the ~200 ms native slide and would swallow it. Keep the tiles free of SVG icons for the same reason.
 - Kept photos never come back (Settings → _Show kept photos again_).
-- Order: strongest clutter first. Photos found while you swipe are appended at the end, so the card under your finger never changes. An undone card returns on top.
-- Motion runs on the UI thread (Reanimated + Gesture Handler). One shared drag value drives the tilt, the green/red card glow and stamp, the edge wash, the growing button and the cards rising behind. The value is tagged with the id of the card that owns it, so a card that just moved up never reads the previous card's drag (`swipeMotion.ts`, `SwipeCard.tsx`).
+- Endless animations (pulses, sheens) start only while `useAmbientMotion()` is true, so they rest on a covered or moving screen: each of their frames commits the view tree all screens share.
+- Motion runs on the UI thread (Reanimated + Gesture Handler). One shared drag value drives the tilt, the coloured card glow and stamp, the edge wash, the growing button and the cards rising behind. The value is tagged with the id of the card that owns it, so a card that just moved up never reads the previous card's drag (`swipeMotion.ts`, `SwipeCard.tsx`).
+
+## Tuning: `src/config/clutterConfig.ts`
+
+One typed, commented file holds every number of this flow: batch sizes, what is scanned first, how sure the AI must be (and how much less for large photos), battery and retry limits. Texts and tests read from it too. Batch sizes apply from the next batch; the rest at once, without scanning again.
+
+Two tables live elsewhere on purpose: how likely each kind of photo is to be clutter (`clutterScore.ts`), and animation timings.
 
 ## Background clutter scan
 
-`src/features/scan/scanEngine.ts` is one serial loop: one photo at a time, newest month first, with the month on screen moved to the front. Inside a month, screenshots and photos from messaging apps or downloads go first, so the deck fills fast.
+`src/features/scan/scanEngine.ts` is one serial loop, one photo at a time. Its parts: `libraryIndex` (all photos, in scan order), `scanPower` (battery), `scanSession` (service, keep-alive, model hold) and `scanPrefetch` (exports the next photo early).
 
-- **Results** (`scanResultsStore`) store the model's answers, not the verdict, one MMKV key per month, written in batches. The clutter score is recomputed on read (`scoreRecord`), so tuning `clutterScore.ts` applies to every scanned photo without re-running the model. Bump `ANALYSIS_VERSION` when the questions or the model change, to scan again.
-- **Failures:** a failing photo is retried after the rest of its month, and skipped after 3 attempts. 5 failures in a row pause the scan with a Retry.
+- **Order** (`scanQueue`): the most space to win first, which is size × the chance of clutter guessed from file name and album. By size alone the AI would start with a hundred big camera photos, mostly keepers, before finding a card.
+- **Verdict** (`clutterBar`): the larger a photo, the less certain the AI must be. People, pets and IDs always keep the normal bar.
+- **Finds** (`finds.ts`): clutter still to decide on, cached per stored group, so one new result doesn't recompute the library.
+- **Results** (`scanResultsStore`) store the model's answers, not the verdict, in one MMKV key per month taken (only a storage detail), written in batches. The clutter score is recomputed on read (`scoreRecord`), so tuning `clutterScore.ts` applies to every scanned photo without re-running the model. Bump `ANALYSIS_VERSION` when the questions or the model change, to scan again.
+- **Missing photos** (`libraryIndex`): results of deleted photos are dropped. With "Select photos" access a photo may only be hidden, so its result is kept, except for undecided clutter (its card would have no photo to show).
+- **Done** wins over every pause: with nothing left to scan, a low battery or a missing model holds nothing up, and the deck shows "All clear".
+- **Failures:** a failing photo is retried after all the others, and skipped after 3 attempts. Too many failures in a row pause the scan with a Retry.
 - **Smooth swiping while it runs:**
-  - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask), using the core clocks that `AppInfoModule` reports.
+  - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask; both numbers are `cores` in `clutterConfig.ts`), using the core clocks that `AppInfoModule` reports.
+  - The 2 fastest cores were tried and dropped: they gave no gain on a Galaxy M53 (31 ms per token, against 29), because the live scan's animation keeps them busy. A 4th slower core gained only about 3% (28.2 ms), so it stays at 3.
   - `interactionGate.ts`: no model step starts while a finger is on a card, or for 450 ms after (the fly-out). A step already running finishes.
-  - Results are scored once per record and day (`scoreRecord` memo). The deck keeps the same card objects, and only the scan strip re-renders as each photo is scanned.
+  - Results are scored once per record and day (`scoreRecord` memo). Cards keep the same objects, and only the parts showing live numbers re-render as each photo is scanned.
 - **Waits** without spinning for photo access, the AI model, a resume, the battery (only while unplugged: power saving on, or ≤ 15%; toggle in Settings) and the foreground. Battery pauses offer _Scan anyway_, which holds until that reason changes (e.g. plugging in, or power saving turning into a low battery).
 - **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
   1. `ScanService`, a foreground service (`mediaProcessing` on Android 15+, `dataSync` before that, and as a fallback), keeps the process alive with a progress notification that has a Pause action. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.

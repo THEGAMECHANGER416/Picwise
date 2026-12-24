@@ -51,6 +51,8 @@ describe('peek motion', () => {
 describe('peek overlay', () => {
   const peek: Peek = {
     card: {
+      kind: 'photo',
+      id: '1',
       photo: {
         id: '1',
         uri: 'content://media/1',

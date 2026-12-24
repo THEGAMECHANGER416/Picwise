@@ -14,6 +14,7 @@ import {
   SunMoon,
   Trash2,
 } from '@/components/icons';
+import { useBatchStore } from '@/features/deck/batch/batchStore';
 import { rescanAll } from '@/features/scan/scanEngine';
 import { useScanResultsStore } from '@/features/scan/scanResultsStore';
 import { getAppInfo } from '@/lib/appInfo';
@@ -117,6 +118,7 @@ function DeveloperSection() {
         subtitle="Every photo is scanned again"
         onPress={() => {
           useScanResultsStore.getState().clear();
+          useBatchStore.getState().reset();
           rescanAll();
         }}
         destructive

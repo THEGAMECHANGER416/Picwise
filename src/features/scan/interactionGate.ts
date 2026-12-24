@@ -1,3 +1,5 @@
+import { clutterConfig } from '@/config/clutterConfig';
+
 /**
  * Lets the background scan step aside while the user is swiping.
  *
@@ -8,10 +10,12 @@
  * only decides when the next one starts.
  */
 
-/** After the last touch, until the fly-out and the next card have settled. */
-export const QUIET_MS = 450;
-/** Never wait longer than this (in case a touch end got lost). */
-export const MAX_WAIT_MS = 4_000;
+/**
+ * quietAfterSwipeMs: after the last touch, until the fly-out and the next card
+ * have settled. maxQuietWaitMs: a limit, in case a touch end got lost.
+ */
+const { quietAfterSwipeMs: QUIET_MS, maxQuietWaitMs: MAX_WAIT_MS } =
+  clutterConfig.scan;
 
 let touching = false;
 let lastActivityAt = 0;

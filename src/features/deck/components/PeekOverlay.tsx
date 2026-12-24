@@ -18,9 +18,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { CachedImage, IconButton } from '@/components';
 import { X } from '@/components/icons';
 
-import type { DeckCard } from '../deckModel';
+import type { PhotoCard } from '../cards/deckCard';
 import { coverScale, type PeekFrame, peekLayout } from '../peekMotion';
-import { CARD_RADIUS } from './SwipeCard';
+import { CARD_RADIUS } from '../swipeMotion';
 
 export interface PeekGeometry {
   /** Where the card is, relative to the overlay. */
@@ -30,7 +30,7 @@ export interface PeekGeometry {
 }
 
 export interface Peek extends PeekGeometry {
-  card: DeckCard;
+  card: PhotoCard;
 }
 
 const OPEN_MS = 300;

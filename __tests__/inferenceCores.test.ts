@@ -1,6 +1,19 @@
 import { pickInferenceCores } from '@/features/classifier/inferenceCores';
 
 describe('pickInferenceCores', () => {
+  it('takes as many of the slower cores as allowed, never the fast ones', () => {
+    // Galaxy M53: 6 little + 2 big.
+    const ghz = [2, 2, 2, 2, 2, 2, 2.4, 2.4].map(g => g * 1e6);
+    expect(pickInferenceCores(ghz, { max: 4, keepFastestFree: 2 })).toEqual({
+      threads: 4,
+      mask: '0x3c',
+    });
+    expect(pickInferenceCores(ghz, { max: 3, keepFastestFree: 2 })).toEqual({
+      threads: 3,
+      mask: '0x38',
+    });
+  });
+
   it('leaves the two fastest cores to the UI (1 prime + 4 mid + 3 little)', () => {
     // Snapdragon 7-series layout.
     const ghz = [1.84, 1.84, 1.84, 2.4, 2.4, 2.4, 2.4, 2.8].map(g => g * 1e6);

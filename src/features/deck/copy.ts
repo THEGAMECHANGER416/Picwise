@@ -1,4 +1,10 @@
 import type { PauseReason } from '@/features/scan/scanEngine';
+import { formatCount } from '@/lib/format';
+
+/** "1 photo", "1,815 photos". */
+export function photoCount(count: number): string {
+  return `${formatCount(count)} photo${count === 1 ? '' : 's'}`;
+}
 
 /** How a paused scan is explained, and the button that continues it. */
 export interface PauseCopy {

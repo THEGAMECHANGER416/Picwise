@@ -9,7 +9,7 @@ import type {
   ClassifierImageSize,
 } from '@/store/useSettingsStore';
 
-import { pickKind, scoreClutter } from './clutterScore';
+import { type ClutterResult, pickKind, scoreClutter } from './clutterScore';
 import { IMAGE_SIZES } from './imageSizes';
 import { inferenceCores } from './inferenceCores';
 import type { ModelPaths } from './modelManifest';
@@ -127,12 +127,8 @@ export interface Classification {
     label: PhotoQuality;
     probabilities: Record<PhotoQuality, number>;
   } | null;
-  clutter: {
-    /** P(clutter), scored from the answers above and the photo's details. */
-    probability: number;
-    /** Why, strongest first (e.g. "Meme", "From WhatsApp", "2 years old"). */
-    reasons: string[];
-  };
+  /** Scored from the answers above and the photo's details. */
+  clutter: ClutterResult;
   /** Tokens read, over all questions (each question re-reads the image). */
   inputTokens: number;
   /** Time spent in the model (excludes loading it). */
@@ -534,7 +530,7 @@ export interface RawClassification {
   stage2: RawStage2;
   /** The kind picked after the nudge (stage 2 asked its subtypes). */
   kind: ReturnType<typeof pickKind>;
-  photo: Pick<PhotoContext, 'hints' | 'ageDays'>;
+  photo: Pick<PhotoContext, 'hints' | 'ageDays' | 'sizeBytes'>;
 }
 
 /** Exported for tests. Validates native output instead of trusting it. */
@@ -563,6 +559,7 @@ export function toClassification(
     qualityProbabilities: quality?.probabilities,
     hints: photo.hints,
     ageDays: photo.ageDays,
+    sizeBytes: photo.sizeBytes,
   });
   return {
     kind: { ...kind, modelProbabilities },

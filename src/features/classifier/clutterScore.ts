@@ -1,3 +1,6 @@
+import { clutterConfig } from '@/config/clutterConfig';
+
+import { clutterBar } from './clutterBar';
 import { describeAge, type PhotoHints } from './photoContext';
 import {
   type ImageKind,
@@ -15,9 +18,6 @@ import {
  * scored from that in log-odds: each signal adds evidence for or against, and
  * the strongest ones become the reasons shown to the user.
  */
-
-/** P(clutter) at or above which a photo is called clutter. */
-export const CLUTTER_THRESHOLD = 0.5;
 
 // ------------------------------------------------------------------ kind
 
@@ -192,10 +192,14 @@ export interface ClutterInput {
   qualityProbabilities?: Partial<Record<PhotoQuality, number>>;
   hints: PhotoHints;
   ageDays: number;
+  /** Large photos need less certainty (clutterBar.ts). */
+  sizeBytes: number;
 }
 
 export interface ClutterResult {
   probability: number;
+  /** The verdict: `probability` reached the bar for this photo. */
+  isClutter: boolean;
   /** Why, strongest first: the signals that agree with the verdict. */
   reasons: string[];
 }
@@ -203,6 +207,8 @@ export interface ClutterResult {
 const MAX_REASONS = 3;
 /** Evidence weaker than this is not worth a reason. */
 const MIN_REASON_WEIGHT = 0.3;
+/** Why a photo is suggested that only its size made clutter. */
+const SIZE_REASON = 'Large photo';
 
 export function scoreClutter(input: ClutterInput): ClutterResult {
   const { kind, subtypeProbabilities, hints, ageDays } = input;
@@ -259,13 +265,25 @@ export function scoreClutter(input: ClutterInput): ClutterResult {
 
   const score = evidence.reduce((sum, e) => sum + e.weight, 0);
   const probability = 1 / (1 + Math.exp(-score));
-  const clutter = probability >= CLUTTER_THRESHOLD;
-  const reasons = evidence
-    .filter(e => (clutter ? e.weight : -e.weight) >= MIN_REASON_WEIGHT)
+  const isClutter = probability >= clutterBar(input.sizeBytes, subtypes[top]!);
+  // Suggested for its size: the evidence itself leans the other way, so say
+  // what it is and that it is large.
+  const reasons =
+    isClutter && probability < clutterConfig.clutterBar.normal
+      ? [evidence[0]!.reason, SIZE_REASON]
+      : agreeingReasons(evidence, isClutter);
+  return { probability, isClutter, reasons };
+}
+
+function agreeingReasons(
+  evidence: readonly { weight: number; reason: string }[],
+  isClutter: boolean,
+): string[] {
+  return evidence
+    .filter(e => (isClutter ? e.weight : -e.weight) >= MIN_REASON_WEIGHT)
     .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
     .slice(0, MAX_REASONS)
     .map(e => e.reason);
-  return { probability, reasons };
 }
 
 /** The most likely quality and its share, or null without an answer. */

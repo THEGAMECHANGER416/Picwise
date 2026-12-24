@@ -60,10 +60,6 @@ jest.mock('./src/native/specs/NativeMediaLibrary', () => ({
       nextCursor: null,
     })),
     getLibraryStats: jest.fn(async () => ({ count: 1, totalBytes: 2_500_000 })),
-    getMonthSummaries: jest.fn(async () => [
-      { month: '2023-11', count: 1, totalBytes: 2_500_000 },
-    ]),
-    getPhotosInRange: jest.fn(async () => ({ items: [], nextCursor: null })),
     filterExistingPhotos: jest.fn(async ids => ids),
     trashPhotos: jest.fn(async () => true),
     deletePhotos: jest.fn(async () => true),

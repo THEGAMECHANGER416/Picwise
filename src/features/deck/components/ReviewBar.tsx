@@ -12,13 +12,11 @@ import { haptics } from '@/lib/haptics';
 import { motion } from '@/theme';
 
 export interface ReviewBarProps {
-  /** Photos marked for deletion, every month, in the order they were marked. */
+  /** Photos marked for deletion, of every batch, in the order they were marked. */
   marked: ReadonlyMap<string, MarkedPhoto>;
   bytes: number;
-  /** Explain swiping left while nothing is marked (there are cards to swipe). */
+  /** Explain swiping left while nothing is marked (the top card is a photo). */
   showHint: boolean;
-  /** Hidden (keeping its space) when the screen already offers Review. */
-  hidden?: boolean;
   onReview: () => void;
 }
 
@@ -36,12 +34,11 @@ export const ReviewBar = memo(function ReviewBarView({
   marked,
   bytes,
   showHint,
-  hidden = false,
   onReview,
 }: ReviewBarProps) {
   return (
     <View style={styles.slot}>
-      {hidden ? null : marked.size > 0 ? (
+      {marked.size > 0 ? (
         <Tray marked={marked} bytes={bytes} onReview={onReview} />
       ) : showHint ? (
         <Animated.View

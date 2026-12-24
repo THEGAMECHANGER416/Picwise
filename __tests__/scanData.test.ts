@@ -1,14 +1,10 @@
-import { CLUTTER_THRESHOLD } from '@/features/classifier/clutterScore';
-import {
-  type DeckCard,
-  pendingClutter,
-  stableOrder,
-} from '@/features/deck/deckModel';
+import { clutterConfig } from '@/config/clutterConfig';
 import type { Photo } from '@/features/gallery/api/mediaLibrary';
 import {
   sanitizeDecisions,
   useDecisionsStore,
 } from '@/features/scan/decisionsStore';
+import { checkedCount, pendingFinds } from '@/features/scan/finds';
 import { forgetPhotos } from '@/features/scan/forgetPhotos';
 import { monthKeyOf } from '@/features/scan/months';
 import {
@@ -16,7 +12,6 @@ import {
   type AnalyzedRecord,
   isClutter,
   isSettled,
-  MAX_ATTEMPTS,
   sanitizeRecord,
   scoreRecord,
 } from '@/features/scan/scanRecord';
@@ -27,6 +22,7 @@ import {
   useScanResultsStore,
 } from '@/features/scan/scanResultsStore';
 
+const MAX_ATTEMPTS = clutterConfig.scan.maxAttemptsPerPhoto;
 const TAKEN = new Date(2026, 2, 10).getTime();
 const NOW = new Date(2026, 3, 1).getTime();
 const MONTH = monthKeyOf(TAKEN);
@@ -67,7 +63,7 @@ const portrait = (id: string): AnalyzedRecord => ({
 describe('scan records', () => {
   it('scores clutter from the stored answers', () => {
     const memeScore = scoreRecord(meme('1'), NOW);
-    expect(memeScore!.probability).toBeGreaterThan(CLUTTER_THRESHOLD);
+    expect(memeScore!.probability).toBeGreaterThan(0.5);
     expect(memeScore!.reasons).toContain('Meme');
     expect(isClutter(memeScore)).toBe(true);
     expect(isClutter(scoreRecord(portrait('2'), NOW))).toBe(false);
@@ -120,10 +116,17 @@ describe('scan results store', () => {
     expect(record).toMatchObject({ status: 'failed', attempts: 2 });
   });
 
-  it('forgets photos no longer in their month', () => {
+  it('forgets photos that are gone or moved to another date', () => {
     useScanResultsStore.getState().put(meme('1'));
     useScanResultsStore.getState().put(meme('2'));
-    useScanResultsStore.getState().retain(MONTH, new Set(['2']));
+    useScanResultsStore.getState().put(meme('3'));
+    const untouched = useScanResultsStore.getState().byMonth;
+    const all = [photo('1'), photo('2'), photo('3')];
+    useScanResultsStore.getState().retain(all);
+    expect(useScanResultsStore.getState().byMonth).toBe(untouched);
+    useScanResultsStore
+      .getState()
+      .retain([photo('2'), photo('3', { takenAt: NOW })]);
     expect(
       Object.keys(useScanResultsStore.getState().byMonth[MONTH] ?? {}),
     ).toEqual(['2']);
@@ -134,7 +137,7 @@ describe('scan results store', () => {
     useScanResultsStore.getState().put(meme('1'));
     useScanResultsStore.getState().put(meme('2'));
     useScanResultsStore.getState().put(april);
-    useDecisionsStore.getState().decide(photo('1'), MONTH, 'delete');
+    useDecisionsStore.getState().decide(photo('1'), 'delete');
 
     forgetPhotos(new Set(['1', '3']));
 
@@ -153,41 +156,27 @@ describe('decisions', () => {
     useDecisionsStore.setState({
       kept: new Set(),
       marked: new Map(),
-      history: [],
     }),
   );
   const state = () => useDecisionsStore.getState();
 
-  it('keeps and marks, and undoes the latest of a month', () => {
-    state().decide(photo('1'), MONTH, 'delete');
-    state().decide(photo('2'), MONTH, 'keep');
-    state().decide(photo('3'), '2026-02', 'delete');
-    expect([...state().marked.keys()]).toEqual(['1', '3']);
-    expect(state().kept.has('2')).toBe(true);
-
-    expect(state().undo(MONTH)).toMatchObject({ id: '2', decision: 'keep' });
-    expect(state().kept.has('2')).toBe(false);
-    expect(state().undo(MONTH)).toMatchObject({ id: '1', decision: 'delete' });
-    expect(state().marked.has('1')).toBe(false);
-    expect(state().undo(MONTH)).toBeNull();
-    // Other months untouched.
-    expect(state().marked.has('3')).toBe(true);
-  });
-
-  it('unmarking removes the swipe from undo history', () => {
-    state().decide(photo('1'), MONTH, 'delete');
-    state().unmark('1');
+  it('keeps and marks, and takes a decision back', () => {
+    state().decide(photo('1'), 'delete');
+    state().decide(photo('2'), 'keep');
+    expect([...state().marked.keys()]).toEqual(['1']);
+    expect([...state().kept]).toEqual(['2']);
+    state().decide(photo('2'), 'delete'); // the latest decision counts
+    expect(state().kept.size).toBe(0);
+    state().undecide(['1', '2', 'unknown']);
     expect(state().marked.size).toBe(0);
-    expect(state().undo(MONTH)).toBeNull();
   });
 
   it('forgets deleted photos everywhere', () => {
-    state().decide(photo('1'), MONTH, 'delete');
-    state().decide(photo('2'), MONTH, 'keep');
+    state().decide(photo('1'), 'delete');
+    state().decide(photo('2'), 'keep');
     state().forget(new Set(['1', '2']));
     expect(state().marked.size).toBe(0);
     expect(state().kept.size).toBe(0);
-    expect(state().history).toEqual([]);
   });
 
   it('sanitizes what is on disk', () => {
@@ -195,68 +184,48 @@ describe('decisions', () => {
       kept: ['1', 2, null],
       marked: [
         { photo: photo('3'), month: MONTH, markedAt: 5 },
-        { photo: photo('4'), month: 'soon', markedAt: 5 },
-        { photo: { id: '5' }, month: MONTH },
+        { photo: photo('4'), markedAt: 6 },
+        { photo: { id: '5' } },
         'junk',
       ],
     });
     expect([...kept]).toEqual(['1']);
-    expect([...marked.keys()]).toEqual(['3']);
+    // Version 1 also stored the month.
+    expect([...marked.values()]).toEqual([
+      { photo: photo('3'), markedAt: 5 },
+      { photo: photo('4'), markedAt: 6 },
+    ]);
     expect(sanitizeDecisions('garbage').kept.size).toBe(0);
   });
 });
 
-describe('deck order', () => {
-  const cards = (records: AnalyzedRecord[], decided: Set<string> = new Set()) =>
-    pendingClutter(
-      Object.fromEntries(records.map(r => [r.photo.id, r])),
-      id => decided.has(id),
+describe('finds', () => {
+  const NOTHING = { kept: new Set<string>(), marked: new Map() };
+  const group = (...records: AnalyzedRecord[]) =>
+    Object.fromEntries(records.map(r => [r.photo.id, r]));
+
+  it('are the undecided clutter of the whole library', () => {
+    const results = {
+      '2026-02': group(meme('1'), portrait('2')),
+      '2026-03': group(meme('3'), meme('4'), meme('5')),
+    };
+    expect(checkedCount(results, NOW)).toBe(5);
+    const { photos, bytes } = pendingFinds(
+      results,
+      { kept: new Set(['3']), marked: new Map([['4', {}]]) },
       NOW,
     );
-
-  it('holds only undecided clutter', () => {
-    const pending = cards(
-      [meme('1'), portrait('2'), meme('3')],
-      new Set(['3']),
-    );
-    expect([...pending.keys()]).toEqual(['1']);
+    expect(photos.map(f => f.photo.id)).toEqual(['1', '5']);
+    expect(bytes).toBe(2 * photo('1').sizeBytes);
   });
 
-  it('keeps the existing order and appends new finds', () => {
-    const byScore = (ids: [string, number][]) =>
-      new Map<string, DeckCard>(
-        ids.map(([id, probability]) => [
-          id,
-          { photo: photo(id), probability, reasons: [] },
-        ]),
-      );
-    const first = stableOrder(
-      [],
-      byScore([
-        ['a', 0.6],
-        ['b', 0.9],
-      ]),
-    );
-    expect(first).toEqual(['b', 'a']); // strongest first
-    // 'c' scores higher but arrives later: it goes to the end.
-    const second = stableOrder(
-      first,
-      byScore([
-        ['a', 0.6],
-        ['b', 0.9],
-        ['c', 0.99],
-      ]),
-    );
-    expect(second).toEqual(['b', 'a', 'c']);
-    // 'b' swiped away: the rest keep their places.
-    expect(
-      stableOrder(
-        second,
-        byScore([
-          ['a', 0.6],
-          ['c', 0.99],
-        ]),
-      ),
-    ).toEqual(['a', 'c']);
+  it('stay the same objects until something changes', () => {
+    const results = { '2026-03': group(meme('1')) };
+    const first = pendingFinds(results, NOTHING, NOW);
+    expect(pendingFinds(results, NOTHING, NOW)).toBe(first);
+    const more = { ...results, '2026-02': group(meme('2')) };
+    const second = pendingFinds(more, NOTHING, NOW);
+    expect(second.photos).toHaveLength(2);
+    expect(second.photos[0]).toBe(first.photos[0]);
   });
 });

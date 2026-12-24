@@ -7,13 +7,19 @@ import Animated, {
 } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { CachedImage, Icon, Text } from '@/components';
-import { Check, X } from '@/components/icons';
+import { Icon, Text } from '@/components';
 import { withAlpha } from '@/lib/color';
-import { formatBytes, formatDate } from '@/lib/format';
 
-import type { DeckCard } from '../deckModel';
+import { kindOf } from '../cards/cardKinds';
+import type { DeckCard } from '../cards/deckCard';
 import {
+  type SwipeSide,
+  type SwipeSides,
+  swipeSides,
+  TONE_COLORS,
+} from '../cards/swipeSides';
+import {
+  CARD_RADIUS,
   type CardMotion,
   clamp,
   COMMIT_FRACTION,
@@ -21,6 +27,7 @@ import {
   MAX_ROTATION,
   stackSlot,
   type SwipeDirection,
+  type SwipeTone,
 } from '../swipeMotion';
 
 export interface SwipeCardProps {
@@ -39,10 +46,10 @@ export interface SwipeCardProps {
 }
 
 /**
- * One photo card, drawn only: the stack's gesture moves it (CardStack). It
- * tilts with the drag, glows green (keep, right) or red (delete, left) and
- * shows a stamp as it nears the commit distance, and rises into place as
- * the cards above it leave.
+ * One card of any kind, drawn only: the stack's gesture moves it
+ * (CardStack). It tilts with the drag, glows in the colour of the side it
+ * heads to, shows that side's stamp as it nears the commit distance, and
+ * rises into place as the cards above it leave.
  *
  * All motion is on the UI thread; nothing re-renders while swiping.
  */
@@ -56,7 +63,9 @@ export const SwipeCard = memo(function SwipeCardView({
   isTop,
   onAccessibilitySwipe,
 }: SwipeCardProps) {
-  const id = card.photo.id;
+  const { id } = card;
+  const { Face, accessibility } = kindOf(card);
+  const { left, right } = swipeSides(card);
   const threshold = width * COMMIT_FRACTION;
   const { x, y, returning } = motion;
 
@@ -73,32 +82,12 @@ export const SwipeCard = memo(function SwipeCardView({
     };
   });
 
-  const keepStyle = useAnimatedStyle(() => ({
-    opacity: returning.value ? 0 : clamp(x.value / threshold, 0, 1),
-  }));
-  const deleteStyle = useAnimatedStyle(() => ({
+  const leftStyle = useAnimatedStyle(() => ({
     opacity: returning.value ? 0 : clamp(-x.value / threshold, 0, 1),
   }));
-  const keepStampStyle = useAnimatedStyle(() => {
-    const t = returning.value ? 0 : clamp(x.value / threshold, 0, 1);
-    return {
-      opacity: t,
-      transform: [
-        { rotate: '-12deg' },
-        { scale: interpolate(t, [0, 1], [0.8, 1]) },
-      ],
-    };
-  });
-  const deleteStampStyle = useAnimatedStyle(() => {
-    const t = returning.value ? 0 : clamp(-x.value / threshold, 0, 1);
-    return {
-      opacity: t,
-      transform: [
-        { rotate: '12deg' },
-        { scale: interpolate(t, [0, 1], [0.8, 1]) },
-      ],
-    };
-  });
+  const rightStyle = useAnimatedStyle(() => ({
+    opacity: returning.value ? 0 : clamp(x.value / threshold, 0, 1),
+  }));
 
   const size = { width, height };
   return (
@@ -107,149 +96,171 @@ export const SwipeCard = memo(function SwipeCardView({
       pointerEvents="none"
       accessible={isTop}
       importantForAccessibility={isTop ? 'yes' : 'no-hide-descendants'}
-      accessibilityRole="image"
-      accessibilityLabel={`${
-        card.reasons.join(', ') || 'Possible clutter'
-      }. ${formatDate(card.photo.takenAt)}`}
-      accessibilityHint="Swipe left to mark for deletion, right to keep. Hold to see the whole photo."
-      accessibilityActions={ACCESSIBILITY_ACTIONS}
+      accessibilityRole={accessibility.role}
+      accessibilityLabel={accessibility.label(card)}
+      accessibilityHint={accessibility.hint(card)}
+      accessibilityActions={accessibilityActions({ left, right })}
       onAccessibilityAction={event => {
         if (isTop) {
           onAccessibilitySwipe(
-            event.nativeEvent.actionName === 'keep' ? 'right' : 'left',
+            event.nativeEvent.actionName === 'right' ? 'right' : 'left',
           );
         }
       }}
     >
-      {/* Glows sit behind the photo: their shadow spills around the card. */}
-      <Animated.View style={[styles.fill, styles.keepGlow, keepStyle]} />
-      <Animated.View style={[styles.fill, styles.deleteGlow, deleteStyle]} />
-      <View style={styles.photoFrame}>
-        <CachedImage
-          source={{ uri: card.photo.uri }}
-          style={styles.fill}
-          resizeMode={CachedImage.resizeMode.cover}
+      {/* Glows sit behind the card: their shadow spills around it. */}
+      <Edge part="glow" tone={left.tone} style={leftStyle} />
+      <Edge part="glow" tone={right.tone} style={rightStyle} />
+      <View style={styles.face}>
+        <Face card={card} height={height} />
+        <Stamp
+          side={left}
+          direction="left"
+          motion={motion}
+          threshold={threshold}
         />
-        {/* Darkens the bottom so the details read on any photo. */}
-        <View style={styles.scrim} pointerEvents="none" />
-        <CardInfo card={card} />
-        <Animated.View style={[styles.stamp, styles.keepStamp, keepStampStyle]}>
-          <Icon icon={Check} size={18} color="onMedia" strokeWidth={3} />
-          <Text variant="heading" color="onMedia">
-            KEEP
-          </Text>
-        </Animated.View>
-        <Animated.View
-          style={[styles.stamp, styles.deleteStamp, deleteStampStyle]}
-        >
-          <Icon icon={X} size={18} color="onMedia" strokeWidth={3} />
-          <Text variant="heading" color="onMedia">
-            DELETE
-          </Text>
-        </Animated.View>
+        <Stamp
+          side={right}
+          direction="right"
+          motion={motion}
+          threshold={threshold}
+        />
       </View>
-      <Animated.View style={[styles.fill, styles.keepBorder, keepStyle]} />
-      <Animated.View style={[styles.fill, styles.deleteBorder, deleteStyle]} />
+      <Edge part="outline" tone={left.tone} style={leftStyle} />
+      <Edge part="outline" tone={right.tone} style={rightStyle} />
     </Animated.View>
   );
 });
 
-function CardInfo({ card }: { card: DeckCard }) {
+/** Swiping as named actions; one is enough when both sides do the same. */
+function accessibilityActions({ left, right }: SwipeSides) {
+  const actions = [{ name: 'left', label: left.label }];
+  if (right.action !== left.action) {
+    actions.push({ name: 'right', label: right.label });
+  }
+  return actions;
+}
+
+/** The coloured light around the card, or the line on its edge. */
+function Edge({
+  part,
+  tone,
+  style,
+}: {
+  part: 'glow' | 'outline';
+  tone: SwipeTone;
+  style: ReturnType<typeof useAnimatedStyle>;
+}) {
+  const styled = styles.useVariants({ tone });
   return (
-    <View style={styles.info} pointerEvents="none">
-      {card.reasons.length > 0 ? (
-        <View style={styles.reasons}>
-          {card.reasons.map(reason => (
-            <View key={reason} style={styles.reason}>
-              <Text variant="label" color="onMedia">
-                {reason}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      <Text variant="caption" color="onMedia" style={styles.meta}>
-        {formatDate(card.photo.takenAt)} · {formatBytes(card.photo.sizeBytes)}
-      </Text>
-    </View>
+    <Animated.View
+      style={[
+        styles.fill,
+        part === 'glow' ? styled.glow : styled.outline,
+        style,
+      ]}
+    />
   );
 }
 
-const ACCESSIBILITY_ACTIONS = [
-  { name: 'keep', label: 'Keep' },
-  { name: 'delete', label: 'Mark for deletion' },
-];
+/** On the side the card is leaving behind, which stays on screen longest. */
+function Stamp({
+  side,
+  direction,
+  motion: { x, returning },
+  threshold,
+}: {
+  side: SwipeSide;
+  direction: SwipeDirection;
+  motion: CardMotion;
+  threshold: number;
+}) {
+  const styled = styles.useVariants({ tone: side.tone, direction });
+  const sign = direction === 'left' ? -1 : 1;
+  const animatedStyle = useAnimatedStyle(() => {
+    const t = returning.value ? 0 : clamp((sign * x.value) / threshold, 0, 1);
+    return {
+      opacity: t,
+      transform: [
+        { rotate: `${sign * -12}deg` },
+        { scale: interpolate(t, [0, 1], [0.8, 1]) },
+      ],
+    };
+  });
+  const { ink } = TONE_COLORS[side.tone];
+  return (
+    <Animated.View style={[styled.stamp, animatedStyle]}>
+      <Icon icon={side.icon} size={18} color={ink} strokeWidth={3} />
+      <Text variant="heading" color={ink}>
+        {side.stamp}
+      </Text>
+    </Animated.View>
+  );
+}
 
-export const CARD_RADIUS = 28;
-
-const styles = StyleSheet.create(theme => ({
-  card: {
-    position: 'absolute',
-    borderRadius: CARD_RADIUS,
-    // Scaled from the bottom edge, so the cards behind peek out below the
-    // top one; the top card also tilts around a pivot near the bottom.
-    transformOrigin: 'bottom',
-  },
-  fill: { ...StyleSheet.absoluteFillObject, borderRadius: CARD_RADIUS },
-  photoFrame: {
-    flex: 1,
-    borderRadius: CARD_RADIUS,
-    overflow: 'hidden',
-    backgroundColor: theme.colors.surfaceMuted,
-    boxShadow: theme.shadows.raised,
-  },
-  keepGlow: {
-    backgroundColor: theme.colors.success,
-    boxShadow: `0px 0px 36px 6px ${withAlpha(theme.colors.success, 0.75)}`,
-  },
-  deleteGlow: {
-    backgroundColor: theme.colors.danger,
-    boxShadow: `0px 0px 36px 6px ${withAlpha(theme.colors.danger, 0.75)}`,
-  },
-  keepBorder: { borderWidth: 2.5, borderColor: theme.colors.success },
-  deleteBorder: { borderWidth: 2.5, borderColor: theme.colors.danger },
-  scrim: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '45%',
-    // Not an SVG: that kept its first size when the card was resized.
-    backgroundImage:
-      'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.72) 100%)',
-  },
-  info: {
-    position: 'absolute',
-    left: theme.spacing.lg,
-    right: theme.spacing.lg,
-    bottom: theme.spacing.lg,
-    gap: theme.spacing.sm,
-  },
-  reasons: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.xs },
-  reason: {
-    paddingHorizontal: theme.spacing.sm + theme.spacing.xxs,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  meta: { opacity: 0.85 },
-  stamp: {
-    position: 'absolute',
-    top: theme.spacing.xxl,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs + theme.spacing.xxs,
-    borderRadius: theme.radii.sm,
-    borderWidth: 2,
-    borderColor: theme.colors.onMedia,
-  },
-  keepStamp: { left: theme.spacing.xl, backgroundColor: theme.colors.success },
-  deleteStamp: {
-    right: theme.spacing.xl,
-    backgroundColor: theme.colors.danger,
-  },
-}));
+const styles = StyleSheet.create(theme => {
+  const glow = (color: string) => ({
+    backgroundColor: color,
+    boxShadow: `0px 0px 36px 6px ${withAlpha(color, 0.75)}`,
+  });
+  const { danger, success, primary } = theme.colors;
+  return {
+    card: {
+      position: 'absolute',
+      borderRadius: CARD_RADIUS,
+      // Scaled from the bottom edge, so the cards behind peek out below the
+      // top one; the top card also tilts around a pivot near the bottom.
+      transformOrigin: 'bottom',
+    },
+    fill: { ...StyleSheet.absoluteFillObject, borderRadius: CARD_RADIUS },
+    face: {
+      flex: 1,
+      borderRadius: CARD_RADIUS,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.surfaceMuted,
+      boxShadow: theme.shadows.raised,
+    },
+    glow: {
+      variants: {
+        tone: {
+          danger: glow(danger),
+          success: glow(success),
+          brand: glow(primary),
+        },
+      },
+    },
+    outline: {
+      borderWidth: 2.5,
+      variants: {
+        tone: {
+          danger: { borderColor: danger },
+          success: { borderColor: success },
+          brand: { borderColor: primary },
+        },
+      },
+    },
+    stamp: {
+      position: 'absolute',
+      top: theme.spacing.xxl,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs + theme.spacing.xxs,
+      borderRadius: theme.radii.sm,
+      borderWidth: 2,
+      borderColor: theme.colors.onMedia,
+      variants: {
+        tone: {
+          danger: { backgroundColor: danger },
+          success: { backgroundColor: success },
+          brand: { backgroundColor: primary },
+        },
+        direction: {
+          left: { right: theme.spacing.xl },
+          right: { left: theme.spacing.xl },
+        },
+      },
+    },
+  };
+});

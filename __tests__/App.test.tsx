@@ -41,13 +41,16 @@ describe('App', () => {
     useSettingsStore.setState({ hasCompletedOnboarding: true });
     const renderer = await renderApp();
     try {
-      // The newest month with photos (jest.setup's library has one).
       await ReactTestRenderer.act(async () => {
         for (let i = 0; i < 20; i++) {
           await Promise.resolve();
         }
       });
-      expect(hasText(renderer, 'November 2023')).toBe(true);
+      // The deck's header.
+      expect(
+        renderer.root.findAllByProps({ accessibilityLabel: 'All photos' })
+          .length,
+      ).toBeGreaterThan(0);
       expect(hasText(renderer, 'Clean up your gallery, the smart way')).toBe(
         false,
       );

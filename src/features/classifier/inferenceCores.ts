@@ -1,3 +1,4 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import { getAppInfo } from '@/lib/appInfo';
 import { logger } from '@/lib/logger';
 
@@ -11,10 +12,11 @@ import { logger } from '@/lib/logger';
  * the next tier.
  */
 
+type CoreLimits = typeof clutterConfig.cores;
+
 /** The fastest cores, left to the UI thread and RenderThread. */
-const reserved = (cores: number) => (cores >= 6 ? 2 : 1);
-/** Enough to keep a 600M model quick next to a busy UI. */
-const MAX_THREADS = 3;
+const reserved = (cores: number, { keepFastestFree }: CoreLimits) =>
+  cores >= 6 ? keepFastestFree : Math.min(1, keepFastestFree);
 /**
  * Only cores at least this fraction of the reference clock: ggml splits work
  * evenly, so one much slower core would hold back the others.
@@ -33,6 +35,7 @@ export interface InferenceCores {
  */
 export function pickInferenceCores(
   frequencies: readonly number[],
+  limits: CoreLimits = clutterConfig.cores,
 ): InferenceCores | null {
   if (frequencies.length === 0 || frequencies.some(f => !(f > 0))) {
     return null;
@@ -42,14 +45,14 @@ export function pickInferenceCores(
     // Fastest first; among equals the highest number first (on big.LITTLE
     // the fastest cores come last, and the scheduler favors them for the UI).
     .sort((a, b) => b.frequency - a.frequency || b.core - a.core);
-  const candidates = byClock.slice(reserved(frequencies.length));
+  const candidates = byClock.slice(reserved(frequencies.length, limits));
   if (candidates.length === 0) {
     return null;
   }
   const floor = candidates[0]!.frequency * TIER;
   const cores = candidates
     .filter(c => c.frequency >= floor)
-    .slice(0, MAX_THREADS)
+    .slice(0, limits.max)
     .map(c => c.core);
   return { threads: cores.length, mask: toHexMask(cores) };
 }

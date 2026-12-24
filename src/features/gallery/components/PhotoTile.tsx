@@ -1,22 +1,16 @@
-import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { memo } from 'react';
 import {
   Pressable,
   StyleSheet as NativeStyleSheet,
   View,
   type ViewStyle,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { css } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { CachedImage, Icon } from '@/components';
 import { Check } from '@/components/icons';
 import { formatDate } from '@/lib/format';
-import { motion } from '@/theme';
 
 import type { Photo } from '../api/mediaLibrary';
 import { useIsSelected, useIsSelecting } from '../selectionStore';
@@ -31,14 +25,19 @@ export interface PhotoTileProps {
 }
 
 /**
- * Grid cell. Props are stable across selection changes; selection state is
- * subscribed per tile, so (de)selecting re-renders only the affected tiles,
- * never the list. FlashList recycles cells, so renders must stay cheap.
+ * Grid cell. Props are stable across selection changes; a tile subscribes only
+ * to its own flag, so (de)selecting re-renders that tile, never the list or the
+ * others. Entering selection mode only adds the check circles (SelectionCheck).
+ * FlashList recycles cells, so renders must stay cheap.
  *
  * Thumbnails load through FastImage (Glide): decoded at the tile's size, not
  * the 12-50 MP original, and cached on disk, so scrolling back is instant.
  * FastImage is a third-party native view Unistyles can't repaint, so all
  * themed styling lives on the wrapping View.
+ *
+ * The press and select effects are style transitions, not shared values: those
+ * would have to be shut down one by one for every tile when the gallery closes,
+ * which held up its exit animation by about 200 ms (debug build).
  *
  * Long-press/drag selection is handled by the grid's pan gesture, not here.
  */
@@ -48,84 +47,94 @@ export const PhotoTile = memo(function PhotoTileView({
   onPress,
   onLongPress,
 }: PhotoTileProps) {
-  const selecting = useIsSelecting();
   const selected = useIsSelected(photo.id);
-  const source = useMemo(() => ({ uri: photo.uri }), [photo.uri]);
-
-  // Selection animates on the UI thread (smooth even mid-drag). A recycled
-  // cell showing a *different* photo snaps instead of animating between two
-  // unrelated photos.
-  const progress = useSharedValue(selected ? 1 : 0);
-  const shownId = useRef(photo.id);
-  // Layout effect: a recycled cell must snap before it paints, or it would
-  // flash the previous photo's state for a frame.
-  useLayoutEffect(() => {
-    const target = selected ? 1 : 0;
-    if (shownId.current !== photo.id) {
-      shownId.current = photo.id;
-      progress.value = target;
-      return;
-    }
-    progress.value = withTiming(target, { duration: SELECT_ANIM_MS });
-  }, [selected, photo.id, progress]);
-  // Press feedback: a quick spring shrink under the finger (UI thread),
-  // composed with the selection inset in one transform.
-  const press = useSharedValue(1);
-  const onPressIn = () => {
-    press.value = withSpring(PRESSED_SCALE, motion.spring.press);
-  };
-  const onPressOut = () => {
-    press.value = withSpring(1, motion.spring.press);
-  };
-
-  const tileStyle = useAnimatedStyle(() => ({
-    opacity: 1 - SELECTED_DIM * progress.value,
-    transform: [{ scale: (1 - SELECTED_INSET * progress.value) * press.value }],
-  }));
 
   return (
     <Pressable
       onPress={() => onPress(photo)}
       onLongPress={() => onLongPress(photo)}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
-      accessibilityRole={selecting ? 'checkbox' : 'imagebutton'}
-      accessibilityState={selecting ? { checked: selected } : undefined}
+      accessibilityRole="imagebutton"
+      accessibilityState={{ selected }}
       accessibilityLabel={`Photo from ${formatDate(photo.takenAt)}`}
-      accessibilityHint={selecting ? undefined : 'Long press to select'}
+      accessibilityHint="Long press to select"
       style={styles.cell}
     >
-      <Animated.View style={tileStyle}>
-        <View style={[styles.frame, sizeStyle]}>
-          <CachedImage
-            source={source}
-            style={fill.image}
-            resizeMode={CachedImage.resizeMode.cover}
-          />
-        </View>
-      </Animated.View>
-      {selecting ? (
-        <View
-          style={[styles.check, selected && styles.checkSelected]}
-          pointerEvents="none"
-        >
-          {selected ? (
-            <Icon icon={Check} size={14} color="onPrimary" strokeWidth={3} />
-          ) : null}
-        </View>
-      ) : null}
+      {({ pressed }) => (
+        <>
+          <Animated.View
+            style={[motionStyles.tile, tileState(selected, pressed)]}
+          >
+            <View style={[styles.frame, sizeStyle]}>
+              <TileImage uri={photo.uri} />
+            </View>
+          </Animated.View>
+          <SelectionCheck selected={selected} />
+        </>
+      )}
     </Pressable>
   );
 });
 
+/** Apart from the tile, so selecting never touches the photo itself. */
+const TileImage = memo(function TileImageView({ uri }: { uri: string }) {
+  return (
+    <CachedImage
+      source={{ uri }}
+      style={fill.image}
+      resizeMode={CachedImage.resizeMode.cover}
+    />
+  );
+});
+
+/** The check circle, only there in selection mode. */
+const SelectionCheck = memo(function SelectionCheckView({
+  selected,
+}: {
+  selected: boolean;
+}) {
+  if (!useIsSelecting()) {
+    return null;
+  }
+  return (
+    <View
+      style={[styles.check, selected && styles.checkSelected]}
+      pointerEvents="none"
+    >
+      {selected ? (
+        <Icon icon={Check} size={14} color="onPrimary" strokeWidth={3} />
+      ) : null}
+    </View>
+  );
+});
+
 export const GRID_GAP = 2;
+const CHECK_SIZE = 22;
+
 /** Selected tiles inset + dim, like system galleries. */
-const SELECTED_INSET = 0.12;
-const SELECTED_DIM = 0.28;
-const SELECT_ANIM_MS = 80;
+const SELECTED_SCALE = 0.88;
 /** Tiles are small: a deeper press than buttons' so it's actually visible. */
 const PRESSED_SCALE = 0.95;
-const CHECK_SIZE = 22;
+
+const motionStyles = css.create({
+  tile: {
+    transitionProperty: ['opacity', 'transform'],
+    transitionDuration: 80,
+  },
+  idle: { opacity: 1, transform: [{ scale: 1 }] },
+  pressed: { opacity: 1, transform: [{ scale: PRESSED_SCALE }] },
+  selected: { opacity: 0.72, transform: [{ scale: SELECTED_SCALE }] },
+  selectedPressed: {
+    opacity: 0.72,
+    transform: [{ scale: SELECTED_SCALE * PRESSED_SCALE }],
+  },
+});
+
+function tileState(selected: boolean, pressed: boolean) {
+  if (selected) {
+    return pressed ? motionStyles.selectedPressed : motionStyles.selected;
+  }
+  return pressed ? motionStyles.pressed : motionStyles.idle;
+}
 
 /** Theme-independent: plain RN styles for the third-party native view. */
 const fill = NativeStyleSheet.create({

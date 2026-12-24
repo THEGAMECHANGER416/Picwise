@@ -8,7 +8,6 @@ import type { Photo } from '@/features/gallery/api/mediaLibrary';
 
 import type { ModelStatus } from '../api/modelFiles';
 import type { Classification } from '../classifier';
-import { CLUTTER_THRESHOLD } from '../clutterScore';
 import { IMAGE_SIZES } from '../imageSizes';
 import {
   describeProgress,
@@ -200,7 +199,7 @@ function ResultView({ result }: { result: Classification }) {
     .map(key => ({ key, value: subtype.probabilities[key as Subtype] ?? 0 }))
     .sort((a, b) => b.value - a.value)
     .slice(0, SHOWN_SUBTYPES);
-  const likelyClutter = clutter.probability >= CLUTTER_THRESHOLD;
+  const likelyClutter = clutter.isClutter;
   const verdict = likelyClutter ? 'Likely clutter' : 'Worth keeping';
   const reasons = clutter.reasons.join(' · ');
 

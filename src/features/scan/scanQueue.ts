@@ -1,49 +1,36 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import { readHints } from '@/features/classifier/photoContext';
 import type { Photo } from '@/features/gallery/api/mediaLibrary';
 
-import type { MonthKey } from './months';
-
 /**
- * Scan order, as pure functions (unit-tested):
- * - months newest first, with the month the user is looking at first;
- * - inside a month, likely clutter first (screenshots, then photos from
- *   messaging apps or downloads), so the deck fills fast; then newest first.
+ * Scan order, as pure functions (unit-tested): the photos with the most space
+ * to win first. By size alone the AI would start with the big camera photos,
+ * which are mostly keepers, and find the first clutter after a long wait.
  */
 
-/** Newest first, `focus` moved to the front when it is one of them. */
-export function orderMonths(
-  months: readonly MonthKey[],
-  focus: MonthKey | null,
-): MonthKey[] {
-  // "YYYY-MM" sorts chronologically as a string.
-  const sorted = [...new Set(months)].sort((a, b) => (a < b ? 1 : -1));
-  if (focus === null || !sorted.includes(focus)) {
-    return sorted;
-  }
-  return [focus, ...sorted.filter(m => m !== focus)];
-}
-
-/** Lower = scanned sooner. */
-export function scanPriority(photo: Pick<Photo, 'name' | 'bucket'>): number {
+/** The bytes a photo is expected to free, guessed before the AI sees it. */
+export function scanValue(
+  photo: Pick<Photo, 'name' | 'bucket' | 'sizeBytes'>,
+  chances = clutterConfig.scanOrder,
+): number {
   const hints = readHints(photo.name ?? '', photo.bucket ?? '');
-  if (hints.screenshot) {
-    return 0;
-  }
-  if (hints.sharedFrom !== null) {
-    return 1;
-  }
-  return hints.camera ? 3 : 2;
+  const chance = hints.screenshot
+    ? chances.screenshot
+    : hints.sharedFrom !== null
+    ? chances.shared
+    : hints.camera
+    ? chances.camera
+    : chances.other;
+  return Math.max(0, photo.sizeBytes) * chance;
 }
 
-/** The order a month's photos are scanned in. Stable for equal keys. */
-export function orderPhotos(photos: readonly Photo[]): Photo[] {
+/** Most to win first, then newest first. Stable for equal photos. */
+export function orderForScan(
+  photos: readonly Photo[],
+  chances = clutterConfig.scanOrder,
+): Photo[] {
   return photos
-    .map((photo, index) => ({ photo, index, priority: scanPriority(photo) }))
-    .sort(
-      (a, b) =>
-        a.priority - b.priority ||
-        b.photo.takenAt - a.photo.takenAt ||
-        a.index - b.index,
-    )
+    .map(photo => ({ photo, value: scanValue(photo, chances) }))
+    .sort((a, b) => b.value - a.value || b.photo.takenAt - a.photo.takenAt)
     .map(entry => entry.photo);
 }

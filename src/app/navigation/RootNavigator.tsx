@@ -12,6 +12,7 @@ import { useScanLifecycle } from '@/features/scan/useScanLifecycle';
 import { SettingsScreen } from '@/features/settings/SettingsScreen';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
+import { screenVisibilityLayout } from './ScreenVisibility';
 import { stackScreenOptions, viewerScreenOptions } from './transitions';
 import type { RootStackParamList } from './types';
 
@@ -41,7 +42,10 @@ export function RootNavigator() {
   useScanLifecycle(hasCompletedOnboarding);
 
   return (
-    <Stack.Navigator screenOptions={stackScreenOptions}>
+    <Stack.Navigator
+      screenOptions={stackScreenOptions}
+      screenLayout={screenVisibilityLayout}
+    >
       {hasCompletedOnboarding ? (
         <Stack.Group>
           <Stack.Screen name="Deck" component={screens.Deck} />

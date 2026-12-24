@@ -1,6 +1,6 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import type { Classification } from '@/features/classifier/classifier';
 import {
-  CLUTTER_THRESHOLD,
   type ClutterResult,
   scoreClutter,
 } from '@/features/classifier/clutterScore';
@@ -27,10 +27,7 @@ import type { Photo } from '@/features/gallery/api/mediaLibrary';
  */
 export const ANALYSIS_VERSION = 1;
 
-/** A photo that failed this many times is skipped from then on. */
-export const MAX_ATTEMPTS = 3;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface AnalyzedRecord {
   status: 'ok';
@@ -71,7 +68,10 @@ export function isSettled(record: ScanRecord | undefined): boolean {
   if (record === undefined || record.version !== ANALYSIS_VERSION) {
     return false;
   }
-  return record.status === 'ok' || record.attempts >= MAX_ATTEMPTS;
+  return (
+    record.status === 'ok' ||
+    record.attempts >= clutterConfig.scan.maxAttemptsPerPhoto
+  );
 }
 
 export interface ScoredPhoto {
@@ -82,7 +82,7 @@ export interface ScoredPhoto {
 
 /**
  * Verdicts by record, for the day they were scored on. Records are never
- * mutated (a rescan stores a new object), and the deck, the month picker and
+ * mutated (a rescan stores a new object), and the deck, the header and
  * the notification all ask about the same ones again and again while a scan
  * runs: scoring each once a day keeps those reads cheap, and gives the same
  * result object every time.
@@ -118,12 +118,13 @@ function computeScore(record: ScanRecord, now: number): ClutterResult | null {
     subtypeProbabilities: record.subtypes,
     qualityProbabilities: record.quality ?? undefined,
     hints: readHints(photo.name ?? '', photo.bucket ?? ''),
+    sizeBytes: photo.sizeBytes,
     ageDays: known ? Math.max(0, (now - photo.takenAt) / DAY_MS) : 0,
   });
 }
 
 export function isClutter(result: ClutterResult | null): boolean {
-  return result !== null && result.probability >= CLUTTER_THRESHOLD;
+  return result !== null && result.isClutter;
 }
 
 // ------------------------------------------------------------ validation

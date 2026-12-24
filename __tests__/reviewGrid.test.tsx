@@ -10,10 +10,8 @@ import ReactTestRenderer, {
 } from 'react-test-renderer';
 
 import type { RootStackParamList } from '@/app/navigation/types';
-import {
-  TRANSITION_FALLBACK_MS,
-  useTransitionDone,
-} from '@/app/navigation/useTransitionDone';
+import { TRANSITION_FALLBACK_MS } from '@/app/navigation/useScreenSettled';
+import { useTransitionDone } from '@/app/navigation/useTransitionDone';
 import {
   REVEAL_FALLBACK_MS,
   ReviewGrid,
@@ -35,7 +33,6 @@ const ENTRY: MarkedPhoto = {
     bucket: 'Camera',
     name: '1.jpg',
   },
-  month: '2026-12',
   markedAt: 0,
 };
 

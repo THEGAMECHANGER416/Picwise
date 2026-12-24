@@ -3,26 +3,23 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  RefreshControl,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useNavigationState } from '@react-navigation/native';
 import { FlashList, type ListRenderItem } from '@shopify/flash-list';
-import {
-  GestureDetector,
-  ScrollView as GestureScrollView,
-} from 'react-native-gesture-handler';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { useSharedValue, withTiming } from 'react-native-reanimated';
 import {
   type EdgeInsets,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { StyleSheet, withUnistyles } from 'react-native-unistyles';
+import { StyleSheet } from 'react-native-unistyles';
 import { useShallow } from 'zustand/react/shallow';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
 import { usePreload } from '@/app/navigation/usePreload';
+import { useTransitionDone } from '@/app/navigation/useTransitionDone';
 import { Screen, StatusBarScrim, toast } from '@/components';
 import {
   canReadPhotos,
@@ -38,34 +35,24 @@ import {
   GridEmptyState,
   NoPhotoAccess,
 } from './components/GalleryStates';
-import { GRID_GAP, PhotoTile } from './components/PhotoTile';
 import {
-  SelectionActionBar,
-  SelectionHeader,
-} from './components/SelectionBars';
+  GridRefreshControl,
+  GridScrollView,
+  SelectionSpacer,
+} from './components/GridScroll';
+import { GRID_GAP, PhotoTile } from './components/PhotoTile';
+import { SelectionLayer } from './components/SelectionLayer';
 import { useGalleryStore } from './galleryStore';
 import { useSelectionStore } from './selectionStore';
-import { useDeletePhotos } from './useDeletePhotos';
 import { useDragSelect } from './useDragSelect';
 import { useGallerySync } from './useGallerySync';
-import { useSelectionLifecycle } from './useSelectionLifecycle';
 
 type Props = RootStackScreenProps<'Gallery'>;
 
-/** Themed pull-to-refresh, offset below the status bar (edge-to-edge). */
-const ThemedRefreshControl = withUnistyles(RefreshControl, (theme, rt) => ({
-  colors: [theme.colors.primary],
-  progressBackgroundColor: theme.colors.surface,
-  progressViewOffset: rt.insets.top,
-}));
-
 /** Scroll distance after which the status-bar scrim fades in. */
 const SCRIM_THRESHOLD = 8;
-/** Room for the selection action bar so the last row isn't hidden under it. */
-const ACTION_BAR_SPACE = 88;
 
 const keyExtractor = (photo: Photo) => photo.id;
-const clearSelection = () => useSelectionStore.getState().clear();
 
 function columnsFor(width: number): number {
   if (width >= 900) {
@@ -79,10 +66,13 @@ function columnsFor(width: number): number {
  * tap to view, long-press + drag to select, bulk delete.
  *
  * Data comes from the shared gallery store (kept in sync by useGallerySync);
- * selection lives in its own store so tiles re-render individually.
+ * selection lives in its own store, read only by the parts that show it (the
+ * tiles, SelectionLayer, GridScroll): this screen must not subscribe to it, or
+ * every (de)selection would re-render the whole grid.
  */
 export function GalleryScreen({ navigation, route }: Props) {
   usePreload('Settings');
+  const transitionDone = useTransitionDone();
   const { access, request, openSettings } = usePhotoAccess();
   useGallerySync(access);
   const readable = access === null || canReadPhotos(access);
@@ -113,11 +103,7 @@ export function GalleryScreen({ navigation, route }: Props) {
   );
 
   // ---- selection ---------------------------------------------------------
-  const selecting = useSelectionLifecycle(photos, readable);
-  const { requestDelete, sheet } = useDeletePhotos({
-    onDeleted: clearSelection,
-  });
-  const { gesture, dragging, trackScroll, trackHeaderHeight, justDragged } =
+  const { gesture, trackScroll, trackHeaderHeight, justDragged } =
     useDragSelect({
       photos,
       layout: {
@@ -127,14 +113,11 @@ export function GalleryScreen({ navigation, route }: Props) {
         leftInset: insets.left,
       },
     });
-  const deleteSelected = useCallback(
-    () => requestDelete(useSelectionStore.getState().selectedPhotos()),
-    [requestDelete],
-  );
-  const selectAll = useCallback(
-    () => useSelectionStore.getState().selectAll(photos),
-    [photos],
-  );
+
+  // A preloaded screen gets a new navigation object when it is opened. Tiles
+  // must not depend on it, or that tap would re-render the whole grid.
+  const liveNavigation = useRef(navigation);
+  liveNavigation.current = navigation;
 
   // ---- taps (stable: read selection state at press time) -----------------
   const onTilePress = useCallback(
@@ -148,9 +131,9 @@ export function GalleryScreen({ navigation, route }: Props) {
         selection.toggle(photo);
         return;
       }
-      navigation.navigate('PhotoViewer', { photoId: photo.id });
+      liveNavigation.current.navigate('PhotoViewer', { photoId: photo.id });
     },
-    [navigation, justDragged],
+    [justDragged],
   );
   const onTileLongPress = useCallback((photo: Photo) => {
     haptics.selection();
@@ -274,36 +257,25 @@ export function GalleryScreen({ navigation, route }: Props) {
             onMomentumScrollEnd={onScrollEnd}
             onScrollEndDrag={onScrollEnd}
             scrollEventThrottle={16}
-            scrollEnabled={!dragging}
             showsVerticalScrollIndicator={false}
-            // Gesture Handler's ScrollView lets the drag-select pan cancel
-            // scrolling cleanly (a plain RN ScrollView would fight it).
-            renderScrollComponent={GestureScrollView}
-            // Render a few rows ahead so fast flings don't reveal empty rows.
-            drawDistance={cellSize * 3}
-            contentContainerStyle={styles.content(selecting, insets)}
+            renderScrollComponent={GridScrollView}
+            ListFooterComponent={SelectionSpacer}
+            // A few rows ahead, so fast flings don't reveal empty rows. Not
+            // before the screen is in place: its slide starts only once the
+            // first frame is drawn, so that one holds the visible rows only.
+            drawDistance={transitionDone ? cellSize * 3 : 0}
+            contentContainerStyle={styles.content(insets)}
             refreshControl={
-              <ThemedRefreshControl
+              <GridRefreshControl
                 refreshing={refreshing}
                 onRefresh={onRefresh}
-                enabled={!selecting}
               />
             }
           />
         </View>
       </GestureDetector>
       <StatusBarScrim progress={scrim} />
-      {selecting ? (
-        <>
-          <SelectionHeader
-            available={photos.length}
-            onClose={clearSelection}
-            onSelectAll={selectAll}
-          />
-          <SelectionActionBar onDelete={deleteSelected} />
-        </>
-      ) : null}
-      {sheet}
+      <SelectionLayer photos={photos} />
     </View>
   );
 }
@@ -312,12 +284,11 @@ const styles = StyleSheet.create(theme => ({
   root: { flex: 1, backgroundColor: theme.colors.background },
   fill: { flex: 1 },
   // Insets come from the same source the drag hit-test uses.
-  content: (selecting: boolean, insets: EdgeInsets) => ({
+  content: (insets: EdgeInsets) => ({
     paddingTop: insets.top,
     paddingLeft: insets.left,
     paddingRight: insets.right,
-    paddingBottom:
-      insets.bottom + (selecting ? ACTION_BAR_SPACE : theme.spacing.lg),
+    paddingBottom: insets.bottom + theme.spacing.lg,
   }),
   noAccess: {
     paddingHorizontal: theme.spacing.lg,

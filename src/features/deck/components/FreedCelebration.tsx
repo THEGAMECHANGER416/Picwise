@@ -1,10 +1,10 @@
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeInDown,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
@@ -14,7 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { Button, Icon, Text } from '@/components';
+import { Button, Icon, Text, useAmbientMotion } from '@/components';
 import { Sparkles } from '@/components/icons';
 import type { RemoveMode } from '@/features/gallery/api/mediaLibrary';
 import { withAlpha } from '@/lib/color';
@@ -37,13 +37,17 @@ export function FreedCelebration({
   mode,
   onDone,
 }: FreedCelebrationProps) {
-  const reduceMotion = useReducedMotion();
+  const animate = useAmbientMotion();
   const bloom = useSharedValue(0);
   const breathe = useSharedValue(0);
 
   useEffect(() => {
     bloom.value = withSpring(1, { damping: 18, stiffness: 120, mass: 1 });
-    if (!reduceMotion) {
+  }, [bloom]);
+
+  useEffect(() => {
+    if (animate) {
+      breathe.value = 0;
       breathe.value = withDelay(
         600,
         withRepeat(
@@ -61,7 +65,8 @@ export function FreedCelebration({
         ),
       );
     }
-  }, [bloom, breathe, reduceMotion]);
+    return () => cancelAnimation(breathe);
+  }, [breathe, animate]);
 
   const haloStyle = useAnimatedStyle(() => ({
     opacity: bloom.value * (0.55 + breathe.value * 0.35),

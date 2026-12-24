@@ -14,7 +14,6 @@ import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -23,19 +22,21 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import type { Radius } from '@/theme';
 
+import { useAmbientMotion } from './ambientMotion';
+
 /** True inside a SkeletonGroup: the group owns the (single) pulse animation. */
 const InGroupContext = createContext(false);
 
-/** Opacity pulse on the UI thread; static when the OS "reduce motion" is on. */
+/** Opacity pulse on the UI thread; see useAmbientMotion for when it rests. */
 function usePulseStyle(enabled: boolean) {
-  const reduceMotion = useReducedMotion();
   const opacity = useSharedValue(1);
-  const active = enabled && !reduceMotion;
+  const active = useAmbientMotion() && enabled;
 
   useEffect(() => {
     if (!active) {
       return;
     }
+    opacity.value = 1; // always the same loop, also after a stop
     opacity.value = withRepeat(
       withTiming(0.45, { duration: 800, easing: Easing.inOut(Easing.quad) }),
       -1,

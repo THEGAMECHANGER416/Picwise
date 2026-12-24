@@ -18,7 +18,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { CachedImage } from '@/components';
 import type { MarkedPhoto } from '@/features/scan/decisionsStore';
-import { formatMonth } from '@/features/scan/months';
+import { formatBytes, formatDate } from '@/lib/format';
 import { motion } from '@/theme';
 
 export interface ReviewGridProps {
@@ -169,7 +169,9 @@ const ReviewTile = memo(function ReviewTileView({
     <Pressable
       onPress={() => onPress(entry)}
       accessibilityRole="button"
-      accessibilityLabel={`Photo from ${formatMonth(entry.month)}. Keep it`}
+      accessibilityLabel={`Photo from ${formatDate(
+        entry.photo.takenAt,
+      )}, ${formatBytes(entry.photo.sizeBytes)}. Keep it`}
       style={({ pressed }) => [
         styles.tile,
         sizeStyle,

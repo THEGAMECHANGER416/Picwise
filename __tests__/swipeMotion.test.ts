@@ -15,6 +15,7 @@ function motion(id: string, x = 0, gone = false): CardMotion {
     y: value(0),
     gone: value(gone),
     returning: value(false),
+    traits: value(null),
   } as unknown as CardMotion;
 }
 

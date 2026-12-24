@@ -1,10 +1,13 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import {
   AGE_MAX,
-  CLUTTER_THRESHOLD,
   pickKind,
   scoreClutter,
 } from '@/features/classifier/clutterScore';
 import type { PhotoHints } from '@/features/classifier/photoContext';
+
+const CLUTTER_THRESHOLD = clutterConfig.clutterBar.normal;
+const SMALL = 200_000;
 
 const NO_HINTS: PhotoHints = {
   screenshot: false,
@@ -74,6 +77,7 @@ describe('scoreClutter', () => {
       subtypeProbabilities: { meme: 0.9, quote: 0.1 },
       hints: { ...NO_HINTS, sharedFrom: 'WhatsApp' },
       ageDays: 800,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeGreaterThan(0.95);
     expect(result.reasons).toEqual(['Meme', '2 years old', 'From WhatsApp']);
@@ -85,6 +89,7 @@ describe('scoreClutter', () => {
       subtypeProbabilities: { 'app screen': 1 },
       hints: { ...NO_HINTS, screenshot: true },
       ageDays: 1,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeGreaterThan(0.7);
     expect(result.reasons).toEqual(['App screenshot']);
@@ -96,6 +101,7 @@ describe('scoreClutter', () => {
       subtypeProbabilities: { id: 1 },
       hints: NO_HINTS,
       ageDays: 3000,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeLessThan(0.1);
     expect(result.reasons).toEqual(['ID or certificate']);
@@ -108,6 +114,8 @@ describe('scoreClutter', () => {
         subtypeProbabilities: { receipt: 1 },
         hints: NO_HINTS,
         ageDays,
+
+        sizeBytes: SMALL,
       }).probability;
     expect(receipt(5)).toBeLessThan(CLUTTER_THRESHOLD);
     expect(receipt(1000)).toBeGreaterThan(CLUTTER_THRESHOLD);
@@ -120,6 +128,7 @@ describe('scoreClutter', () => {
       qualityProbabilities: { clear: 0.9, blurry: 0.1 },
       hints: { ...NO_HINTS, camera: true },
       ageDays: 10,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeLessThan(0.2);
     expect(result.reasons).toEqual(['Photo of people']);
@@ -132,6 +141,7 @@ describe('scoreClutter', () => {
       qualityProbabilities: { clear: 0.1, accidental: 0.9 },
       hints: { ...NO_HINTS, camera: true },
       ageDays: 10,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeGreaterThan(CLUTTER_THRESHOLD);
     expect(result.reasons[0]).toBe('Looks accidental');
@@ -144,6 +154,8 @@ describe('scoreClutter', () => {
         subtypeProbabilities: { people: 1 },
         hints: NO_HINTS,
         ageDays,
+
+        sizeBytes: SMALL,
       }).probability;
     expect(people(3000)).toBeCloseTo(people(10));
 
@@ -153,6 +165,8 @@ describe('scoreClutter', () => {
         subtypeProbabilities: { website: 1 },
         hints: NO_HINTS,
         ageDays,
+
+        sizeBytes: SMALL,
       }).probability;
     expect(website(60)).toBeCloseTo(website(10)); // within the grace period
     expect(website(400)).toBeGreaterThan(website(60));
@@ -166,8 +180,35 @@ describe('scoreClutter', () => {
       subtypeProbabilities: { pets: 1 },
       hints: { ...NO_HINTS, sharedFrom: 'Telegram' },
       ageDays: 0,
+      sizeBytes: SMALL,
     });
     expect(result.probability).toBeLessThan(CLUTTER_THRESHOLD);
     expect(result.reasons).toEqual(['Photo of a pet or animal']);
+  });
+
+  describe('large photos', () => {
+    const shot = (subtype: string, sizeBytes: number) =>
+      scoreClutter({
+        kind: 'camera photo',
+        subtypeProbabilities: { [subtype]: 1 },
+        qualityProbabilities: { clear: 1 },
+        hints: { ...NO_HINTS, camera: true },
+        ageDays: 10,
+        sizeBytes,
+      });
+
+    it('need less certainty, and say why they are suggested', () => {
+      expect(shot('food', SMALL).isClutter).toBe(false);
+      const large = shot('food', 12_000_000);
+      expect(large.probability).toBe(shot('food', SMALL).probability);
+      expect(large.isClutter).toBe(true);
+      expect(large.reasons).toEqual(['Food photo', 'Large photo']);
+    });
+
+    it('of people, pets or places are still not suggested', () => {
+      for (const subtype of ['people', 'pets', 'scenery']) {
+        expect(shot(subtype, 25_000_000).isClutter).toBe(false);
+      }
+    });
   });
 });

@@ -34,14 +34,6 @@ export type NativePhotoPage = {
   nextCursor: string | null;
 };
 
-/** Photos taken in one calendar month (device time zone). */
-export type NativeMonthSummary = {
-  /** "YYYY-MM". */
-  month: string;
-  count: number;
-  totalBytes: number;
-};
-
 export type NativeLibraryStats = {
   count: number;
   totalBytes: number;
@@ -51,18 +43,6 @@ export interface Spec extends TurboModule {
   /** Newest first. Runs off the JS thread. Rejects E_PERMISSION / E_QUERY. */
   getPhotos(limit: number, cursor: string | null): Promise<NativePhotoPage>;
   getLibraryStats(): Promise<NativeLibraryStats>;
-  /** Every month that has photos, newest first (by `takenAt`). */
-  getMonthSummaries(): Promise<NativeMonthSummary[]>;
-  /**
-   * Photos whose `takenAt` is in [startMs, endMs), paged like `getPhotos`
-   * (recently added first).
-   */
-  getPhotosInRange(
-    startMs: number,
-    endMs: number,
-    limit: number,
-    cursor: string | null,
-  ): Promise<NativePhotoPage>;
   /** The subset of `ids` that still exist (and are readable). */
   filterExistingPhotos(ids: string[]): Promise<string[]>;
   /**

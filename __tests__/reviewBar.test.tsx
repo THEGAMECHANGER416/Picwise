@@ -25,7 +25,6 @@ function markedPhotos(count: number): Map<string, MarkedPhoto> {
           bucket: 'Camera',
           name: `${id}.jpg`,
         },
-        month: '2026-12',
         markedAt: i,
       };
       return [id, entry];
@@ -91,11 +90,5 @@ describe('review tray', () => {
         expect(onReview).toHaveBeenCalledTimes(1);
       },
     );
-  });
-
-  it('stays out of the way when the screen has its own Review button', async () => {
-    await withBar({ marked: markedPhotos(2), hidden: true }, bar => {
-      expect(text(bar)).not.toContain('to delete');
-    });
   });
 });

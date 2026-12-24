@@ -1,22 +1,14 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
-import { useShallow } from 'zustand/react/shallow';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
 import { usePreload } from '@/app/navigation/usePreload';
-import { EmptyState, Screen, Skeleton } from '@/components';
+import { EmptyState, Screen } from '@/components';
 import { Images } from '@/components/icons';
 import { ModelDownloadSheet } from '@/features/classifier/components/ModelDownloadSheet';
 import { useModelStatus } from '@/features/classifier/modelStore';
-import type { MonthSummary } from '@/features/gallery/api/mediaLibrary';
 import { NoPhotoAccess } from '@/features/gallery/components/GalleryStates';
 import {
   canReadPhotos,
@@ -24,28 +16,20 @@ import {
 } from '@/features/permissions/usePhotoAccess';
 import { useDecisionsStore } from '@/features/scan/decisionsStore';
 import { noteInteraction } from '@/features/scan/interactionGate';
-import type { MonthKey } from '@/features/scan/months';
 import {
   pauseScan,
   resumeScan,
-  setScanFocus,
   useScanStatus,
 } from '@/features/scan/scanEngine';
-import { isSettled } from '@/features/scan/scanRecord';
-import { useScanResultsStore } from '@/features/scan/scanResultsStore';
 import { haptics } from '@/lib/haptics';
 
+import { useDeck } from './batch/useDeck';
+import type { DeckCard, PhotoCard } from './cards/deckCard';
+import { PHOTO_SIDES, swipeSides } from './cards/swipeSides';
 import { CardStack, type CardStackHandle } from './components/CardStack';
 import { DeckActionBar } from './components/DeckActionBar';
 import { DeckHeader } from './components/DeckHeader';
-import {
-  ModelNeededState,
-  MonthDoneState,
-  PausedState,
-  ScanningState,
-} from './components/DeckStates';
 import { EdgeGlow } from './components/EdgeGlow';
-import { MonthSheet } from './components/MonthSheet';
 import {
   type Peek,
   type PeekGeometry,
@@ -53,14 +37,13 @@ import {
 } from './components/PeekOverlay';
 import { ReviewBar } from './components/ReviewBar';
 import { ScanStrip } from './components/ScanStrip';
-import { type DeckCard, pendingClutter } from './deckModel';
+import { DeckState } from './components/states/DeckState';
 import {
+  type SideTones,
   STACK_LAYOUT,
   type SwipeDirection,
   type SwipeValues,
 } from './swipeMotion';
-import { useDeck } from './useDeck';
-import { useMonthProgress } from './useMonthProgress';
 
 type Props = RootStackScreenProps<'Deck'>;
 
@@ -73,95 +56,23 @@ const MIN_CARD_HEIGHT = 96;
 
 function useSwipeValues(): SwipeValues {
   const glow = useSharedValue(0);
-  return useMemo(() => ({ glow }), [glow]);
+  const tones = useSharedValue<SideTones>({ left: 'danger', right: 'success' });
+  return useMemo(() => ({ glow, tones }), [glow, tones]);
 }
 
 /**
- * The month to suggest after `month` is done: an older one with cards
- * waiting, else one not fully scanned. Reads every month's results, so it
- * only subscribes while asked (`months` non-null: the done state is shown).
- */
-function useNextMonth(
-  months: readonly MonthSummary[] | null,
-  month: MonthKey | null,
-): MonthKey | null {
-  const byMonth = useScanResultsStore(s => (months ? s.byMonth : null));
-  const kept = useDecisionsStore(s => (months ? s.kept : null));
-  const marked = useDecisionsStore(s => (months ? s.marked : null));
-  return useMemo(() => {
-    if (!months || !byMonth || !kept || !marked) {
-      return null;
-    }
-    if (month === null) {
-      return null;
-    }
-    const now = Date.now();
-    const isDecided = (id: string) => kept.has(id) || marked.has(id);
-    // By key ('YYYY-MM' sorts by date): `month` may be gone from the list
-    // (all its photos deleted).
-    const older = months.filter(m => m.month < month);
-    // Prefer one with cards waiting, then one not fully scanned.
-    const withCards = older.find(
-      m => pendingClutter(byMonth[m.month], isDecided, now).size > 0,
-    );
-    const unscanned = older.find(m => {
-      const records = byMonth[m.month] ?? {};
-      return Object.values(records).filter(isSettled).length < m.count;
-    });
-    return (withCards ?? unscanned ?? older[0])?.month ?? null;
-  }, [months, month, byMonth, kept, marked]);
-}
-
-/**
- * Home: the swipe deck. The background scan fills it with the month's likely
- * clutter, one card per photo: swipe left to mark it for deletion, right to
- * keep it. Nothing is deleted here; marked photos wait in Review for one
- * batch confirmation.
+ * Home: the swipe deck. The background scan fills it with the clutter that
+ * takes the most space, a batch at a time, one card per photo: swipe left to
+ * mark it for deletion, right to keep it. A checkpoint card ends each batch.
+ * Nothing is deleted here; marked photos wait in Review for one confirmation.
  */
 export function DeckScreen({ navigation }: Props) {
-  usePreload('Review', 'Gallery', 'Settings');
+  usePreload('Gallery', 'Review', 'Settings');
   const { access, request, openSettings } = usePhotoAccess();
   const { status: modelStatus } = useModelStatus();
-  const scan = useScanStatus(
-    useShallow(s => ({
-      phase: s.phase,
-      pauseReason: s.pauseReason,
-      current: s.current,
-      focus: s.focus,
-      months: s.months,
-      error: s.error,
-    })),
-  );
-  const months = scan.months;
-
-  // ---- month -------------------------------------------------------------
-  // Not subscribed to every month's results: each scanned photo would
-  // re-render the screen (mid-swipe). Only the month on screen is read live.
-  const kept = useDecisionsStore(s => s.kept);
+  const libraryEmpty = useScanStatus(s => s.library?.count === 0);
   const marked = useDecisionsStore(s => s.marked);
-  const month = scan.focus;
-
-  // First open: the newest month with clutter to swipe, else the newest.
-  const pickedInitial = useRef(false);
-  useEffect(() => {
-    if (pickedInitial.current || months === null || months.length === 0) {
-      return;
-    }
-    pickedInitial.current = true;
-    if (scan.focus !== null && months.some(m => m.month === scan.focus)) {
-      return;
-    }
-    const { byMonth } = useScanResultsStore.getState();
-    const now = Date.now();
-    const isDecided = (id: string) => kept.has(id) || marked.has(id);
-    const withClutter = months.find(
-      m => pendingClutter(byMonth[m.month], isDecided, now).size > 0,
-    );
-    setScanFocus((withClutter ?? months[0]!).month);
-  }, [months, kept, marked, scan.focus]);
-
-  const deck = useDeck(month);
-  const progress = useMonthProgress(month);
+  const deck = useDeck();
 
   // ---- swipes ------------------------------------------------------------
   const values = useSwipeValues();
@@ -171,22 +82,25 @@ export function DeckScreen({ navigation }: Props) {
     from: SwipeDirection;
   } | null>(null);
 
-  const { decide, undo: undoLast } = deck;
+  const openReview = useCallback(
+    () => navigation.navigate('Review'),
+    [navigation],
+  );
+  const { swipe, undo: undoLast } = deck;
   const onSwiped = useCallback(
     (card: DeckCard, direction: SwipeDirection) => {
-      decide(card, direction === 'left' ? 'delete' : 'keep');
+      if (swipe(card, direction) === 'review') {
+        openReview();
+      }
     },
-    [decide],
+    [swipe, openReview],
   );
   const undo = useCallback(() => {
     const entry = undoLast();
     if (entry !== null) {
       noteInteraction();
       haptics.selection();
-      setEntering({
-        id: entry.id,
-        from: entry.decision === 'delete' ? 'left' : 'right',
-      });
+      setEntering(entry);
     }
   }, [undoLast]);
 
@@ -245,7 +159,7 @@ export function DeckScreen({ navigation }: Props) {
     [cardSize],
   );
   const openPeek = useCallback(
-    (card: DeckCard) =>
+    (card: PhotoCard) =>
       measureCard(geometry => {
         if (geometry !== null) {
           setPeek({ card, ...geometry });
@@ -256,12 +170,8 @@ export function DeckScreen({ navigation }: Props) {
   const closePeek = useCallback(() => setPeek(null), []);
 
   // ---- sheets & navigation -------------------------------------------------
-  const [monthSheet, setMonthSheet] = useState(false);
   const [downloadSheet, setDownloadSheet] = useState(false);
-  const openReview = useCallback(
-    () => navigation.navigate('Review'),
-    [navigation],
-  );
+  const openDownload = useCallback(() => setDownloadSheet(true), []);
   const showGallery = useCallback(
     () => navigation.navigate('Gallery'),
     [navigation],
@@ -270,48 +180,13 @@ export function DeckScreen({ navigation }: Props) {
     () => navigation.navigate('Settings'),
     [navigation],
   );
-  const openMonthSheet = useCallback(() => setMonthSheet(true), []);
-  const swipeLeft = useCallback(() => stack.current?.swipe('left'), []);
-  const swipeRight = useCallback(() => stack.current?.swipe('right'), []);
-  const selectMonth = useCallback((next: MonthKey) => {
-    setMonthSheet(false);
-    setEntering(null);
-    setScanFocus(next);
-  }, []);
-
-  const markedHere = useMemo(() => {
-    let count = 0;
-    let bytes = 0;
-    for (const entry of marked.values()) {
-      if (entry.month === month) {
-        count += 1;
-        bytes += entry.photo.sizeBytes;
-      }
-    }
-    return { count, bytes };
-  }, [marked, month]);
-  const markedBytes = useMemo(() => {
-    let bytes = 0;
-    for (const entry of marked.values()) {
-      bytes += entry.photo.sizeBytes;
-    }
-    return bytes;
-  }, [marked]);
-
-  const hasCards = deck.cards.length > 0;
-  // A month with no photos left (all deleted) is no longer listed: it is
-  // done too, or the deck would wait on it forever.
-  const monthEmptied =
-    months !== null && month !== null && !months.some(m => m.month === month);
-  const monthComplete =
-    monthEmptied ||
-    (progress !== null &&
-      progress.total > 0 &&
-      progress.done >= progress.total);
-  const nextMonth = useNextMonth(
-    !hasCards && monthComplete ? months : null,
-    month,
+  const swipeTop = useCallback(
+    (direction: SwipeDirection) => stack.current?.swipe(direction),
+    [],
   );
+
+  const topCard = deck.cards[0];
+  const hasCards = topCard !== undefined;
 
   // ---- render --------------------------------------------------------------
   const readable = access === null || canReadPhotos(access);
@@ -327,49 +202,6 @@ export function DeckScreen({ navigation }: Props) {
     );
   }
 
-  let empty: React.ReactNode = null;
-  if (!hasCards && month !== null) {
-    if (monthComplete) {
-      empty = (
-        <MonthDoneState
-          month={month}
-          markedCount={markedHere.count}
-          markedBytes={markedHere.bytes}
-          nextMonth={nextMonth}
-          onReview={openReview}
-          onNextMonth={selectMonth}
-        />
-      );
-    } else if (modelStatus?.state !== 'ready') {
-      empty = (
-        <ModelNeededState
-          status={modelStatus}
-          onDownload={() => setDownloadSheet(true)}
-        />
-      );
-    } else if (scan.phase === 'paused' && scan.pauseReason !== null) {
-      empty = (
-        <PausedState
-          month={month}
-          started={(progress?.done ?? 0) > 0}
-          reason={scan.pauseReason}
-          errorMessage={
-            scan.pauseReason === 'error' ? scan.error?.userMessage : undefined
-          }
-          onResume={resumeScan}
-        />
-      );
-    } else {
-      empty = (
-        <ScanningState
-          month={month}
-          done={progress?.done ?? 0}
-          total={progress?.total ?? 0}
-        />
-      );
-    }
-  }
-
   return (
     <View ref={root} style={styles.root} collapsable={false}>
       {/* Behind an open peek, screen readers must not reach the deck. */}
@@ -381,13 +213,14 @@ export function DeckScreen({ navigation }: Props) {
       >
         <Screen>
           <DeckHeader
-            month={month}
-            onPickMonth={openMonthSheet}
             onOpenGallery={showGallery}
             onOpenSettings={showSettings}
           />
-          <ScanStrip status={scan} onPause={pauseScan} onResume={resumeScan} />
-          {months !== null && months.length === 0 ? (
+          {/* Without cards, the deck itself says what the scan is doing. */}
+          {hasCards ? (
+            <ScanStrip onPause={pauseScan} onResume={resumeScan} />
+          ) : null}
+          {libraryEmpty ? (
             <EmptyState
               icon={Images}
               title="No photos yet"
@@ -406,13 +239,15 @@ export function DeckScreen({ navigation }: Props) {
                       : styles.stageUnmeasured,
                   ]}
                 >
-                  {cardSize === null || months === null || month === null ? (
-                    <Skeleton width="100%" height="100%" radius="xl" />
-                  ) : (
+                  {cardSize === null ? null : (
                     <>
                       {hasCards ? null : (
                         <View style={[styles.emptySlot, cardSize]}>
-                          {empty}
+                          <DeckState
+                            deck={deck}
+                            modelStatus={modelStatus}
+                            onDownload={openDownload}
+                          />
                         </View>
                       )}
                       {/* Stays mounted with no card left: the last one still
@@ -434,26 +269,18 @@ export function DeckScreen({ navigation }: Props) {
                 <View style={cardSize !== null && styles.controls}>
                   <DeckActionBar
                     values={values}
+                    sides={hasCards ? swipeSides(topCard) : PHOTO_SIDES}
                     canUndo={deck.canUndo}
                     disabled={!hasCards}
-                    onDelete={swipeLeft}
-                    onKeep={swipeRight}
+                    onSwipe={swipeTop}
                     onUndo={undo}
                   />
                 </View>
               </View>
               <ReviewBar
                 marked={marked}
-                bytes={markedBytes}
-                showHint={hasCards}
-                // The month-done panel has its own, bigger Review button. Still
-                // shown when other months add to the total it mentions.
-                hidden={
-                  !hasCards &&
-                  monthComplete &&
-                  markedHere.count > 0 &&
-                  markedHere.count === marked.size
-                }
+                bytes={deck.markedTotal.bytes}
+                showHint={topCard?.kind === 'photo'}
                 onReview={openReview}
               />
             </>
@@ -463,16 +290,6 @@ export function DeckScreen({ navigation }: Props) {
       {/* Over the content, touch-through: a tint rising from the edges. */}
       <EdgeGlow values={values} />
       <PeekOverlay peek={peek} measure={measureCard} onClosed={closePeek} />
-      {months !== null ? (
-        <MonthSheet
-          visible={monthSheet}
-          months={months}
-          selected={month}
-          scanning={scan.current}
-          onSelect={selectMonth}
-          onClose={() => setMonthSheet(false)}
-        />
-      ) : null}
       <ModelDownloadSheet
         visible={downloadSheet}
         onClose={() => setDownloadSheet(false)}

@@ -1,11 +1,13 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import {
-  MAX_WAIT_MS,
   noteInteraction,
-  QUIET_MS,
   resetInteractionGateForTests,
   setTouching,
   whenInteractionIdle,
 } from '@/features/scan/interactionGate';
+
+const { quietAfterSwipeMs: QUIET_MS, maxQuietWaitMs: MAX_WAIT_MS } =
+  clutterConfig.scan;
 
 describe('interaction gate', () => {
   beforeEach(() => {
