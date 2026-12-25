@@ -21,11 +21,10 @@
     <!--
       Background scan: a foreground service keeps Picwise alive (with an
       ongoing notification) while it looks for clutter with the app minimized.
-      mediaProcessing on Android 15+, dataSync before that (ScanService.kt).
+      See ScanService.kt.
     -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <!-- Keeps the scan going with the screen off (ScanService.kt). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Android 13+: the scan's progress notification. -->
@@ -62,6 +61,6 @@
       <service
         android:name=".scan.ScanService"
         android:exported="false"
-        android:foregroundServiceType="dataSync|mediaProcessing" />
+        android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

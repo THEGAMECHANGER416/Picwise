@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -24,8 +23,7 @@ import com.picwise.app.R
  * notification, so Android doesn't freeze or kill it while the app is
  * minimized, and the CPU awake, so the scan goes on with the screen off.
  *
- * - Type: mediaProcessing on Android 15+ (on-device media work), dataSync
- *   before that. Both have a daily time limit on Android 15+: [onTimeout]
+ * - Type: dataSync. It has a daily time limit on Android 15+: [onTimeout]
  *   stops the service and tells JS.
  * - START_NOT_STICKY: never restarted after the process dies. The scan's
  *   progress is persisted in JS and resumes on the next launch.
@@ -65,11 +63,7 @@ class ScanService : Service() {
     // ACTION_START, and a plain update: (re)post the notification. Must
     // reach startForeground on every start, or Android crashes the app.
     val notification = buildNotification(this, progress)
-    val started =
-        startForegroundAs(notification, serviceType()) ||
-            // e.g. the daily limit of one type is used up: try the other.
-            (serviceType() != FALLBACK_TYPE && startForegroundAs(notification, FALLBACK_TYPE))
-    if (started) {
+    if (startForeground(notification)) {
       if (!running) {
         Log.i(TAG, "Started")
         acquireWakeLock()
@@ -85,13 +79,19 @@ class ScanService : Service() {
     return START_NOT_STICKY
   }
 
-  private fun startForegroundAs(notification: Notification, type: Int): Boolean =
+  private fun startForeground(notification: Notification): Boolean =
       try {
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
         true
       } catch (e: Exception) {
-        // ForegroundServiceStartNotAllowedException and friends.
-        Log.w(TAG, "startForeground refused (type $type)", e)
+        // ForegroundServiceStartNotAllowedException and friends, e.g. when the
+        // daily limit is used up.
+        Log.w(TAG, "startForeground refused", e)
         false
       }
 
@@ -160,12 +160,6 @@ class ScanService : Service() {
      * goes on only while something else keeps the phone awake.
      */
     private const val WAKE_LOCK_MAX_MS = 60 * 60 * 1000L
-
-    private const val FALLBACK_TYPE = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-
-    fun serviceType(): Int =
-        if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-        else FALLBACK_TYPE
 
     fun ensureChannel(context: Context) {
       val manager = context.getSystemService(NotificationManager::class.java)
