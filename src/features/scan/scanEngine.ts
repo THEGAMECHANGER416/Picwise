@@ -47,9 +47,9 @@ import { createScanSession } from './scanSession';
  * uses (inferenceCores), and never starts a step while the user is touching a
  * card (interactionGate), so swiping stays smooth while it works.
  *
- * Background: while it scans, scanSession keeps the process and the model
- * alive (see also ScanServiceModule.kt). Without the service (turned off in
- * Settings, or refused by Android) the scan pauses while minimized.
+ * Background: when the user asks for it (keepScanningInBackground),
+ * scanSession keeps the process and the model alive (see also
+ * ScanServiceModule.kt). Otherwise the scan pauses while minimized.
  *
  * It stops by itself when the queue is empty, and waits (without spinning)
  * for: photo access, the AI model, a resume, the battery, more swiping (on
@@ -77,6 +77,8 @@ export interface ScanStatus {
   pauseReason: PauseReason | null;
   /** The photo being checked right now. */
   current: Photo | null;
+  /** This scan goes on while the app is minimized. */
+  background: boolean;
   /** Every photo on the phone; null until first loaded. */
   library: LibraryTotals | null;
   /** Why it paused with reason 'error'. */
@@ -94,6 +96,7 @@ const INITIAL_STATUS: ScanStatus = {
   phase: 'idle',
   pauseReason: null,
   current: null,
+  background: false,
   library: null,
   error: null,
 };
@@ -120,6 +123,7 @@ const createSession = () =>
   createScanSession({
     isAppActive: () => appActive,
     progress: () => describeScan(useScanStatus.getState().library),
+    onServiceChange: background => publish({ background }),
   });
 let session = createSession();
 
@@ -345,7 +349,7 @@ function onAppStateChange(state: AppStateStatus) {
   }
   appActive = nowActive;
   if (appActive) {
-    // e.g. the service stopped while we were away (Android's time limit).
+    // Asked for just now, and the permission dialog was in the way.
     session.ensureService().catch(() => undefined);
   }
   wake();
@@ -409,13 +413,6 @@ export function startScanEngine(): void {
   // Settings that change what the loop may do.
   teardown.push(
     useSettingsStore.subscribe((state, previous) => {
-      if (state.scanInBackground !== previous.scanInBackground) {
-        if (state.scanInBackground) {
-          session.ensureService().catch(() => undefined);
-        } else if (session.isServiceRunning()) {
-          session.stopService();
-        }
-      }
       if (state.pauseOnLowBattery !== previous.pauseOnLowBattery) {
         power.clearOverride();
         wake();
@@ -438,6 +435,14 @@ export function configureScan(input: {
   } else {
     wake();
   }
+}
+
+/**
+ * Keeps the running scan going while the app is minimized. Only ever call it
+ * from a tap: Google Play requires this service to be started by the user.
+ */
+export async function keepScanningInBackground(): Promise<void> {
+  await session.requestBackground();
 }
 
 export function pauseScan(): void {

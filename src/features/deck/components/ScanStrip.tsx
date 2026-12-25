@@ -20,6 +20,7 @@ import { motion } from '@/theme';
 
 import { useNextBatch } from '../batch/useFinds';
 import { PAUSE_COPY } from '../copy';
+import { BackgroundScanButton } from './BackgroundScanButton';
 import { ScanProgressBar } from './ScanProgressBar';
 
 export interface ScanStripProps {
@@ -68,6 +69,7 @@ export const ScanStrip = memo(function ScanStripView({
           <StripAction label="Pause" icon={Pause} onPress={onPause} />
         </View>
         <ScanProgressBar value={found / target} />
+        <BackgroundScanButton />
       </Strip>
     );
   }
