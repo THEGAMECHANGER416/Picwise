@@ -38,6 +38,8 @@ describe('clutterConfig has values that make sense', () => {
     expect(scan.lowBatteryPercent).toBeLessThan(100);
     expect(scan.maxFailuresInARow).toBeGreaterThanOrEqual(1);
     expect(scan.maxAttemptsPerPhoto).toBeGreaterThanOrEqual(1);
+    // Closing the app mid-photo looks like a crash: never pause for one.
+    expect(scan.maxCrashesInARow).toBeGreaterThanOrEqual(2);
     expect(scan.maxQuietWaitMs).toBeGreaterThan(scan.quietAfterSwipeMs);
   });
 });

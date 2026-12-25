@@ -62,6 +62,8 @@ export interface ClutterConfig {
     readonly maxFailuresInARow: number;
     /** A photo that failed this often is skipped from then on. */
     readonly maxAttemptsPerPhoto: number;
+    /** The app dying this often in a row while scanning pauses the scan. */
+    readonly maxCrashesInARow: number;
     /** The AI waits this long after a swipe, so cards move smoothly… */
     readonly quietAfterSwipeMs: number;
     /** …but never longer than this in one go. */
@@ -88,6 +90,7 @@ export const clutterConfig: ClutterConfig = {
     lowBatteryPercent: 15,
     maxFailuresInARow: 5,
     maxAttemptsPerPhoto: 3,
+    maxCrashesInARow: 3,
     quietAfterSwipeMs: 450,
     maxQuietWaitMs: 4_000,
     notificationEveryMs: 1_000,

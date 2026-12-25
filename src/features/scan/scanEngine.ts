@@ -12,7 +12,7 @@ import {
   canReadPhotos,
   usePhotoAccessStore,
 } from '@/features/permissions/usePhotoAccess';
-import { type AppError, toAppError } from '@/lib/errors';
+import { AppError, toAppError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import {
   type ClassifierBackend,
@@ -20,13 +20,18 @@ import {
 } from '@/store/useSettingsStore';
 
 import { getPowerState, subscribeToScanService } from './api/scanService';
+import { createCrashGuard } from './crashGuard';
 import { whenInteractionIdle } from './interactionGate';
 import { createLibraryIndex, type LibraryTotals } from './libraryIndex';
 import { createPowerGuard, type PowerPauseReason } from './scanPower';
 import { createPrefetcher } from './scanPrefetch';
 import { describeScan } from './scanProgress';
 import { toAnalyzedRecord } from './scanRecord';
-import { recordOf, useScanResultsStore } from './scanResultsStore';
+import {
+  flushScanResults,
+  recordOf,
+  useScanResultsStore,
+} from './scanResultsStore';
 import { createScanSession } from './scanSession';
 
 /**
@@ -100,6 +105,7 @@ let appActive = AppState.currentState === 'active';
 let library = createLibraryIndex();
 let power = createPowerGuard();
 let prefetcher = createPrefetcher();
+let crashGuard = createCrashGuard();
 const createSession = () =>
   createScanSession({
     isAppActive: () => appActive,
@@ -234,6 +240,7 @@ async function scanOne(photo: Photo) {
     return;
   }
   const prepared = prefetcher.take(photo);
+  crashGuard.enter(photo);
   prefetcher.start(library.after(photo));
   try {
     const result = await analyzePhoto(photo, modelPaths, {
@@ -241,7 +248,7 @@ async function scanOne(photo: Photo) {
       hooks: { beforeStep: whenInteractionIdle },
       backend: SCAN_BACKEND,
       prepared,
-    });
+    }).finally(crashGuard.leave);
     useScanResultsStore.getState().put(toAnalyzedRecord(photo, result));
     consecutiveFailures = 0;
   } catch (error) {
@@ -285,6 +292,27 @@ async function scanOne(photo: Photo) {
   }
 }
 
+/** Did the last run die on a photo? Counts it, and stops a crash loop. */
+function checkLastRun() {
+  const { deaths, photo } = crashGuard.check();
+  if (photo !== null) {
+    // An attempt like any other: a photo that keeps crashing is skipped.
+    useScanResultsStore.getState().fail(photo);
+    flushScanResults(); // on disk before the next crash
+  }
+  if (deaths >= clutterConfig.scan.maxCrashesInARow) {
+    logger.error('Scan paused: the app keeps dying during it', { deaths });
+    failurePaused = true;
+    publish({
+      error: new AppError('CLASSIFY_FAILED', {
+        message: `Died ${deaths} times in a row while scanning`,
+        userMessage:
+          'Picwise closed several times while scanning. Your phone may be low on memory: close other apps, then try again.',
+      }),
+    });
+  }
+}
+
 // ------------------------------------------------------------ listeners
 
 function onAppStateChange(state: AppStateStatus) {
@@ -324,6 +352,7 @@ export function startScanEngine(): void {
     return;
   }
   started = true;
+  checkLastRun();
   appActive = AppState.currentState === 'active';
   const appState = AppState.addEventListener('change', onAppStateChange);
   teardown.push(() => appState.remove());
@@ -414,7 +443,10 @@ export function keepAliveTask(): Promise<void> {
   return session.untilStopped();
 }
 
-/** Forgets what the engine fetched (e.g. after clearing scan data). */
+/**
+ * Reads the library again (e.g. after clearing scan data, or when other
+ * photos may have been shared with us).
+ */
 export function rescanAll(): void {
   invalidate();
 }
@@ -434,6 +466,7 @@ export function resetScanEngineForTests(): void {
   library = createLibraryIndex();
   power = createPowerGuard();
   prefetcher = createPrefetcher();
+  crashGuard = createCrashGuard();
   session = createSession();
   useScanStatus.setState(INITIAL_STATUS);
 }

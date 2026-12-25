@@ -103,14 +103,16 @@ export function ReviewScreen({ navigation }: Props) {
       if (photos.length === 0) {
         return;
       }
-      const outcome = await removeWithConfirmation(photos, mode);
+      const { outcome, count, bytes } = await removeWithConfirmation(
+        photos,
+        mode,
+      );
       if (outcome !== 'removed') {
         return; // cancelled: everything stays marked
       }
-      const bytes = photos.reduce((sum, p) => sum + p.sizeBytes, 0);
-      setFreed({ count: photos.length, bytes, mode });
+      setFreed({ count, bytes, mode });
       // Spoken for screen readers; the celebration is visual.
-      toast.show(removedMessage(photos.length, bytes, mode));
+      toast.show(removedMessage(count, bytes, mode));
     } finally {
       busyRef.current = false;
       setBusy(false);

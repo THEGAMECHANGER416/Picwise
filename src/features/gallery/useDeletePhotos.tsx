@@ -36,11 +36,14 @@ export function useDeletePhotos(options?: {
     async (mode: RemoveMode) => {
       const photos = pending ?? [];
       setPending(null);
-      if ((await removeWithConfirmation(photos, mode)) !== 'removed') {
+      const { outcome, count, bytes } = await removeWithConfirmation(
+        photos,
+        mode,
+      );
+      if (outcome !== 'removed') {
         return;
       }
-      const bytes = photos.reduce((sum, p) => sum + p.sizeBytes, 0);
-      toast.show(removedMessage(photos.length, bytes, mode));
+      toast.show(removedMessage(count, bytes, mode));
       onDeletedRef.current?.();
     },
     [pending],

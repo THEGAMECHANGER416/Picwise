@@ -25,6 +25,34 @@ export const CARD_RADIUS = 28;
 export const COMMIT_FRACTION = 0.24;
 /** A flick faster than this (px/s) commits regardless of distance. */
 export const COMMIT_VELOCITY = 600;
+/**
+ * Where a released card goes; null: back to the middle. `completed` is false
+ * when Android took the touch away (its back gesture, a dialog): the user
+ * didn't let go, so nothing is decided.
+ */
+export function releaseDirection(
+  x: number,
+  velocityX: number,
+  velocityY: number,
+  threshold: number,
+  completed: boolean,
+): 'left' | 'right' | null {
+  'worklet';
+  if (!completed) {
+    return null;
+  }
+  // A flick decides the direction even against the drag.
+  if (
+    Math.abs(velocityX) > COMMIT_VELOCITY &&
+    Math.abs(velocityX) > Math.abs(velocityY)
+  ) {
+    return velocityX < 0 ? 'left' : 'right';
+  }
+  if (Math.abs(x) > threshold) {
+    return x < 0 ? 'left' : 'right';
+  }
+  return null;
+}
 /** Max tilt at a full commit distance, in degrees. */
 export const MAX_ROTATION = 11;
 /** How far past the screen edge a card flies (in card widths). */

@@ -20,6 +20,7 @@ import {
   useScanResultsStore,
 } from '@/features/scan/scanResultsStore';
 import { AppError } from '@/lib/errors';
+import { storage } from '@/lib/storage';
 import NativeMediaLibrary from '@/native/specs/NativeMediaLibrary';
 import NativeScanService, {
   type NativePowerState,
@@ -145,6 +146,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   resetScanEngineForTests();
   resetScanResultsForTests();
+  storage.remove('scan.inFlight');
   (AppState as { currentState: unknown }).currentState = 'active';
   analyze.mockReset().mockResolvedValue(RESULT);
   releaseHold = jest.fn();
@@ -617,5 +619,61 @@ describe('scan engine', () => {
       ['b', 'b'],
       ['c', 'c'],
     ]);
+  });
+
+  describe('when the app dies while scanning', () => {
+    /** Starts scanning a photo, then "kills" the app in the middle of it. */
+    async function dieOnce() {
+      analyze.mockImplementationOnce(() => new Promise(() => undefined));
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      const inFlight = storage.getString('scan.inFlight');
+      resetScanEngineForTests();
+      expect(inFlight).toBeDefined();
+    }
+
+    it('pauses after several times in a row, until asked to retry', async () => {
+      setLibrary([
+        photo('a', MARCH),
+        photo('b', MARCH - 1),
+        photo('c', MARCH - 2),
+      ]);
+      for (let i = 0; i < clutterConfig.scan.maxCrashesInARow; i++) {
+        await dieOnce();
+      }
+      analyze.mockClear();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'error' });
+      expect(status().error).not.toBeNull();
+      expect(analyze).not.toHaveBeenCalled();
+
+      // Launching again without scanning isn't another death, nor a pardon.
+      resetScanEngineForTests();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status().pauseReason).toBe('error');
+
+      resumeScan();
+      await settle();
+      expect(status().phase).toBe('done');
+      // The photo it died on each time is given up on; the rest is scanned.
+      expect(scannedIds()).toEqual(['b', 'c']);
+      expect(storage.getString('scan.inFlight')).toBeUndefined();
+    });
+
+    it('carries on after a single time', async () => {
+      setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+      await dieOnce();
+      analyze.mockClear();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status().phase).toBe('done');
+      expect(scannedIds()).toEqual(['a', 'b']);
+    });
   });
 });

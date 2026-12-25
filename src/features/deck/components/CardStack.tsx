@@ -31,7 +31,6 @@ import {
   type CardMotion,
   clamp,
   COMMIT_FRACTION,
-  COMMIT_VELOCITY,
   createMotionPool,
   ENTER_SPRING,
   FLY_OUT_MAX_MS,
@@ -41,6 +40,7 @@ import {
   GLOW_FADE_MS,
   MOUNTED_CARDS,
   PEEK_DELAY_MS,
+  releaseDirection,
   RETURN_SPRING,
   type SwipeDirection,
   type SwipeValues,
@@ -303,25 +303,20 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
             scheduleOnRN(haptics.selection);
           }
         })
-        .onEnd(event => {
+        .onEnd((event, completed) => {
           const index = dragging.value;
           if (index < 0 || pool[index]!.gone.value) {
             return;
           }
           const motion = pool[index]!;
-          const x = motion.x.value;
-          const flick =
-            Math.abs(event.velocityX) > COMMIT_VELOCITY &&
-            Math.abs(event.velocityX) > Math.abs(event.velocityY);
-          // A flick decides the direction even against the drag.
-          const direction: SwipeDirection = flick
-            ? event.velocityX < 0
-              ? 'left'
-              : 'right'
-            : x < 0
-            ? 'left'
-            : 'right';
-          if (flick || Math.abs(x) > threshold) {
+          const direction = releaseDirection(
+            motion.x.value,
+            event.velocityX,
+            event.velocityY,
+            threshold,
+            completed,
+          );
+          if (direction !== null) {
             scheduleOnRN(haptics.light);
             flyOut(index, direction, event.velocityX);
           } else {

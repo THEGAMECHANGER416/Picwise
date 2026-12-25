@@ -175,7 +175,7 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
 - **Results** (`scanResultsStore`) store the model's answers, not the verdict, in one MMKV key per month taken (only a storage detail), written in batches. The clutter score is recomputed on read (`scoreRecord`), so tuning `clutterScore.ts` applies to every scanned photo without re-running the model. Bump `ANALYSIS_VERSION` when the questions or the model change, to scan again.
 - **Missing photos** (`libraryIndex`): results of deleted photos are dropped. With "Select photos" access a photo may only be hidden, so its result is kept, except for undecided clutter (its card would have no photo to show).
 - **Done** wins over every pause: with nothing left to scan, a low battery or a missing model holds nothing up, and the deck shows "All clear".
-- **Failures:** a failing photo is retried after all the others, and skipped after 3 attempts. Too many failures in a row pause the scan with a Retry.
+- **Failures:** a failing photo is retried after all the others, and skipped after 3 attempts. Too many failures in a row pause the scan with a Retry. So does the app dying several times in a row while scanning (`crashGuard.ts`): the scan starts by itself, so it would otherwise crash on every launch.
 - **Smooth swiping while it runs:**
   - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask; both numbers are `cores` in `clutterConfig.ts`), using the core clocks that `AppInfoModule` reports.
   - The 2 fastest cores were tried and dropped: they gave no gain on a Galaxy M53 (31 ms per token, against 29), because the live scan's animation keeps them busy. A 4th slower core gained only about 3% (28.2 ms), so it stays at 3.
@@ -183,7 +183,7 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
   - Results are scored once per record and day (`scoreRecord` memo). Cards keep the same objects, and only the parts showing live numbers re-render as each photo is scanned.
 - **Waits** without spinning for photo access, the AI model, a resume, the battery (only while unplugged: power saving on, or ≤ 15%; toggle in Settings) and the foreground. Battery pauses offer _Scan anyway_, which holds until that reason changes (e.g. plugging in, or power saving turning into a low battery).
 - **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
-  1. `ScanService`, a foreground service (`mediaProcessing` on Android 15+, `dataSync` before that, and as a fallback), keeps the process alive with a progress notification that has a Pause action. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
+  1. `ScanService`, a foreground service (`mediaProcessing` on Android 15+, `dataSync` before that, and as a fallback), keeps the process alive with a progress notification that has a Pause action, and holds a wake lock for up to an hour per run, so the scan goes on with the screen off. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
   2. A headless task (`PicwiseScanKeepAlive`, registered in `index.js`) runs in the existing JS runtime and keeps timers alive until the scan stops.
   3. The classifier is held (`holdClassifier`), so it isn't freed on backgrounding.
 - The service only starts while the app is visible (Android 12+ forbids otherwise) and stops when the scan is done or paused. It is never restarted after the process dies; the next launch resumes from the stored results. If Android refuses or times it out, or _Keep scanning when closed_ is off, the scan pauses while minimized.
@@ -191,7 +191,7 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
 
 ## Deleting photos
 
-**Minimum Android: 11 (API 30).** Scoped storage forbids deleting other apps' media directly, so Picwise uses `MediaStore.createTrashRequest` / `createDeleteRequest`: Android shows **one** system confirmation for any number of photos.
+**Minimum Android: 11 (API 30).** Scoped storage forbids deleting other apps' media directly, so Picwise uses `MediaStore.createTrashRequest` / `createDeleteRequest`: Android shows **one** system confirmation per 2,000 photos (its limit per request; larger deletes are split, `MAX_REMOVE`).
 
 - **Move to trash** (default): restorable for 30 days from the phone's _Recently deleted_, then purged by the OS.
 - **Delete permanently**: frees space immediately; can't be undone.
@@ -211,7 +211,7 @@ Status lives in one store (`src/features/permissions/usePhotoAccess.ts`) and is 
 
 ## Build notes
 
-- **Network:** `INTERNET` is declared only in `android/app/src/debug/AndroidManifest.xml` (Metro). Release builds have no network permission.
+- **Network:** release builds hold `INTERNET` for one thing, downloading the AI model. Photos never leave the device.
 - `reactNativeArchitectures=arm64-v8a` in `android/gradle.properties` keeps dev builds fast. Widen it for release builds or x86 emulators.
 - iOS (`ios/`) is kept from the template but requires macOS/Xcode to build.
 

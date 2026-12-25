@@ -1,12 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useModelStatus } from '@/features/classifier/modelStore';
 import {
   canReadPhotos,
   usePhotoAccess,
+  usePhotoAccessStore,
 } from '@/features/permissions/usePhotoAccess';
 
-import { configureScan, startScanEngine } from './scanEngine';
+import { configureScan, rescanAll, startScanEngine } from './scanEngine';
 
 /**
  * Runs the background scan while the main app is shown: starts the engine
@@ -36,4 +37,20 @@ export function useScanLifecycle(enabled: boolean): void {
       });
     }
   }, [enabled, model, mmproj, readable]);
+
+  // Other photos may be shared now, which Android doesn't announce as a
+  // library change: 'limited' ↔ 'granted', or a new "Select photos" choice
+  // (same status; see useGallerySync, which does this for the gallery).
+  const epoch = usePhotoAccessStore(s => s.epoch);
+  const seen = useRef({ access, epoch });
+  useEffect(() => {
+    const previous = seen.current;
+    seen.current = { access, epoch };
+    const scopeChanged =
+      previous.access !== access ||
+      (access === 'limited' && previous.epoch !== epoch);
+    if (readable && canReadPhotos(previous.access) && scopeChanged) {
+      rescanAll();
+    }
+  }, [readable, access, epoch]);
 }

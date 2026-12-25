@@ -19,6 +19,12 @@ export type RemoveMode = 'trash' | 'permanent';
 /** Largest page the native module returns (it clamps larger requests). */
 export const MAX_PAGE_SIZE = 500;
 
+/**
+ * Android refuses to trash or delete more photos than this in one request
+ * (apps targeting Android 16+).
+ */
+export const MAX_REMOVE = 2_000;
+
 /** Native rejection codes (MediaLibraryModule.kt) → app error codes. */
 const NATIVE_CODES: Partial<Record<string, AppErrorCode>> = {
   E_PERMISSION: 'PERMISSION_DENIED',
@@ -72,6 +78,7 @@ export async function filterExistingPhotos(
 /**
  * Asks Android to trash/delete photos via its system confirmation dialog.
  * Resolves `true` when the user confirmed, `false` when they cancelled.
+ * At most MAX_REMOVE photos.
  */
 export async function removePhotos(
   ids: readonly string[],
