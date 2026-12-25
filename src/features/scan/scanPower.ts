@@ -8,6 +8,8 @@ export type PowerPauseReason = 'power-saving' | 'low-battery';
 
 export interface PowerGuard {
   update: (state: PowerState) => void;
+  /** Known to run on battery (false until the first update). */
+  onBattery: () => boolean;
   /** Why the scan should wait for the battery, or null. */
   blocker: () => PowerPauseReason | null;
   /**
@@ -59,6 +61,7 @@ export function createPowerGuard(): PowerGuard {
         overridden = null;
       }
     },
+    onBattery: () => power.batteryLevel >= 0 && !power.charging,
     blocker: () => {
       const reason = concern();
       return reason !== overridden ? reason : null;

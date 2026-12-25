@@ -167,7 +167,7 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
 
 ## Background clutter scan
 
-`src/features/scan/scanEngine.ts` is one serial loop, one photo at a time. Its parts: `libraryIndex` (all photos, in scan order), `scanPower` (battery), `scanSession` (service, keep-alive, model hold) and `scanPrefetch` (exports the next photo early).
+`src/features/scan/scanEngine.ts` is one serial loop, one photo at a time. Its parts: `libraryIndex` (all photos, in scan order), `scanPower` (battery), `scanAhead` (how far ahead on battery), `scanSession` (service, keep-alive, model hold) and `scanPrefetch` (exports the next photo early).
 
 - **Order** (`scanQueue`): the most space to win first, which is size × the chance of clutter guessed from file name and album. By size alone the AI would start with a hundred big camera photos, mostly keepers, before finding a card.
 - **Verdict** (`clutterBar`): the larger a photo, the less certain the AI must be. People, pets and IDs always keep the normal bar.
@@ -177,11 +177,12 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
 - **Done** wins over every pause: with nothing left to scan, a low battery or a missing model holds nothing up, and the deck shows "All clear".
 - **Failures:** a failing photo is retried after all the others, and skipped after 3 attempts. Too many failures in a row pause the scan with a Retry. So does the app dying several times in a row while scanning (`crashGuard.ts`): the scan starts by itself, so it would otherwise crash on every launch.
 - **Smooth swiping while it runs:**
-  - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 3 cores of the next tier (`cpu_mask`, a hex bitmask; both numbers are `cores` in `clutterConfig.ts`), using the core clocks that `AppInfoModule` reports.
-  - The 2 fastest cores were tried and dropped: they gave no gain on a Galaxy M53 (31 ms per token, against 29), because the live scan's animation keeps them busy. A 4th slower core gained only about 3% (28.2 ms), so it stays at 3.
+  - llama.rn would pin its threads to the 4 fastest cores, where Android runs the UI thread and RenderThread. ggml busy-waits on them, so drags stuttered. `inferenceCores.ts` leaves the 2 fastest cores free and gives the model up to 2 cores of the next tier (`cpu_mask`, a hex bitmask; both numbers are `cores` in `clutterConfig.ts`), using the core clocks that `AppInfoModule` reports.
+  - The 2 fastest cores were tried and dropped: they gave no gain on a Galaxy M53 (31 ms per token, against 29), because the live scan's animation keeps them busy. A 4th slower core gained only about 3% (28.2 ms). It ran on 3 until a scan took about 24% of the battery an hour on a Nothing A069P; it now uses 2, which is slower.
   - `interactionGate.ts`: no model step starts while a finger is on a card, or for 450 ms after (the fly-out). A step already running finishes.
   - Results are scored once per record and day (`scoreRecord` memo). Cards keep the same objects, and only the parts showing live numbers re-render as each photo is scanned.
 - **Waits** without spinning for photo access, the AI model, a resume, the battery (only while unplugged: power saving on, or ≤ 15%; toggle in Settings) and the foreground. Battery pauses offer _Scan anyway_, which holds until that reason changes (e.g. plugging in, or power saving turning into a low battery).
+- **On battery** (`scanAhead.ts`) the scan works only so far ahead: it pauses with 200 photos ready to swipe and goes on when 80 are left (`onBattery` in `clutterConfig.ts`). Plugged in, it checks everything. _Scan anyway_ holds until the phone is plugged in. Plugging in while the app is closed doesn't start it: Android forbids starting the service from the background.
 - **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
   1. `ScanService`, a foreground service (type `dataSync`), keeps the process alive with a progress notification that has a Pause action, and holds a wake lock for up to an hour per run, so the scan goes on with the screen off. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
   2. A headless task (`PicwiseScanKeepAlive`, registered in `index.js`) runs in the existing JS runtime and keeps timers alive until the scan stops.

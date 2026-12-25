@@ -33,6 +33,13 @@ describe('clutterConfig has values that make sense', () => {
     expect(keepFastestFree).toBeGreaterThanOrEqual(1);
   });
 
+  it('scanning ahead on battery', () => {
+    const { pauseWithReady, resumeWithReady } = clutterConfig.onBattery;
+    // It must go on before the user runs out of cards for a batch.
+    expect(resumeWithReady).toBeGreaterThanOrEqual(batch.size);
+    expect(pauseWithReady).toBeGreaterThan(resumeWithReady);
+  });
+
   it('scan limits', () => {
     expect(scan.lowBatteryPercent).toBeGreaterThanOrEqual(0);
     expect(scan.lowBatteryPercent).toBeLessThan(100);

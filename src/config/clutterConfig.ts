@@ -50,10 +50,21 @@ export interface ClutterConfig {
    * (restart the app). Which ones exactly: classifier/inferenceCores.ts.
    */
   readonly cores: {
-    /** At most this many. Measure before raising it: 4 gained only 3%. */
+    /** At most this many. Fewer = cooler and less battery an hour, but slower. */
     readonly max: number;
     /** The fastest ones, left to the screen (1 on phones under 6 cores). */
     readonly keepFastestFree: number;
+  };
+  /**
+   * Unplugged, the scan only works this far ahead of the swiping: checking
+   * the whole library at once takes a large part of the battery. Plugged in,
+   * it checks everything.
+   */
+  readonly onBattery: {
+    /** Pauses with this many photos ready to swipe… */
+    readonly pauseWithReady: number;
+    /** …and goes on once this few are left. */
+    readonly resumeWithReady: number;
   };
   readonly scan: {
     /** Unplugged at or under this, the scan pauses. */
@@ -85,7 +96,8 @@ export const clutterConfig: ClutterConfig = {
     largeFullAtMB: 10,
     alwaysNormal: ['people', 'pets', 'id'],
   },
-  cores: { max: 3, keepFastestFree: 2 },
+  cores: { max: 2, keepFastestFree: 2 },
+  onBattery: { pauseWithReady: 200, resumeWithReady: 80 },
   scan: {
     lowBatteryPercent: 15,
     maxFailuresInARow: 5,

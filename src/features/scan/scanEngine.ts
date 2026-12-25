@@ -21,8 +21,11 @@ import {
 
 import { getPowerState, subscribeToScanService } from './api/scanService';
 import { createCrashGuard } from './crashGuard';
+import { useDecisionsStore } from './decisionsStore';
+import { pendingFinds } from './finds';
 import { whenInteractionIdle } from './interactionGate';
 import { createLibraryIndex, type LibraryTotals } from './libraryIndex';
+import { type AheadPauseReason, createAheadGuard } from './scanAhead';
 import { createPowerGuard, type PowerPauseReason } from './scanPower';
 import { createPrefetcher } from './scanPrefetch';
 import { describeScan } from './scanProgress';
@@ -49,7 +52,8 @@ import { createScanSession } from './scanSession';
  * Settings, or refused by Android) the scan pauses while minimized.
  *
  * It stops by itself when the queue is empty, and waits (without spinning)
- * for: photo access, the AI model, a resume, the battery, or the foreground.
+ * for: photo access, the AI model, a resume, the battery, more swiping (on
+ * battery it only works so far ahead: scanAhead), or the foreground.
  * Every input change calls `wake()`.
  */
 
@@ -61,7 +65,12 @@ export type ScanPhase =
   | 'paused'
   | 'done';
 
-export type PauseReason = 'user' | 'background' | 'error' | PowerPauseReason;
+export type PauseReason =
+  | 'user'
+  | 'background'
+  | 'error'
+  | PowerPauseReason
+  | AheadPauseReason;
 
 export interface ScanStatus {
   phase: ScanPhase;
@@ -104,6 +113,7 @@ let appActive = AppState.currentState === 'active';
 
 let library = createLibraryIndex();
 let power = createPowerGuard();
+let ahead = createAheadGuard();
 let prefetcher = createPrefetcher();
 let crashGuard = createCrashGuard();
 const createSession = () =>
@@ -120,6 +130,15 @@ const teardown: (() => void)[] = [];
 
 function publish(patch: Partial<ScanStatus>) {
   useScanStatus.setState(patch);
+}
+
+/** Photos the user can swipe right now. */
+function readyCount(): number {
+  return pendingFinds(
+    useScanResultsStore.getState().byMonth,
+    useDecisionsStore.getState(),
+    Date.now(),
+  ).photos.length;
 }
 
 /** Why the loop can't run right now, or null. */
@@ -139,6 +158,10 @@ function blocker(): Pick<ScanStatus, 'phase' | 'pauseReason'> | null {
   const powerReason = power.blocker();
   if (powerReason !== null) {
     return { phase: 'paused', pauseReason: powerReason };
+  }
+  const aheadReason = ahead.blocker(readyCount(), power.onBattery());
+  if (aheadReason !== null) {
+    return { phase: 'paused', pauseReason: aheadReason };
   }
   if (!appActive && !session.isServiceRunning()) {
     return { phase: 'paused', pauseReason: 'background' };
@@ -375,6 +398,14 @@ export function startScanEngine(): void {
     power.update(state);
     wake();
   });
+  // Swiping makes room for more cards.
+  teardown.push(
+    useDecisionsStore.subscribe(() => {
+      if (useScanStatus.getState().pauseReason === 'enough-ready') {
+        wake();
+      }
+    }),
+  );
   // Settings that change what the loop may do.
   teardown.push(
     useSettingsStore.subscribe((state, previous) => {
@@ -424,7 +455,9 @@ export function pauseScan(): void {
  */
 export function resumeScan(): void {
   userPaused = false;
-  power.override(useScanStatus.getState().pauseReason);
+  const { pauseReason } = useScanStatus.getState();
+  power.override(pauseReason);
+  ahead.override(pauseReason);
   if (failurePaused) {
     failurePaused = false;
     consecutiveFailures = 0;
@@ -465,6 +498,7 @@ export function resetScanEngineForTests(): void {
   consecutiveFailures = 0;
   library = createLibraryIndex();
   power = createPowerGuard();
+  ahead = createAheadGuard();
   prefetcher = createPrefetcher();
   crashGuard = createCrashGuard();
   session = createSession();

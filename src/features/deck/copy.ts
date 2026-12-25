@@ -32,6 +32,11 @@ export const PAUSE_COPY: Record<PauseReason, PauseCopy> = {
     long: 'Your battery is low. The scan continues when you plug in, or you can scan now.',
     action: 'Scan anyway',
   },
+  'enough-ready': {
+    short: 'Enough to swipe for now, saving battery',
+    long: 'You have plenty to swipe, so the scan is saving your battery. It continues as you swipe, or when you open Picwise while charging.',
+    action: 'Scan anyway',
+  },
   background: {
     short: 'Paused while Picwise is closed',
     long: 'The scan picks up right where it left off.',

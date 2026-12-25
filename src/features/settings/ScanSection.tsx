@@ -35,7 +35,7 @@ export function ScanSection() {
   return (
     <ListGroup
       title="Clutter scan"
-      footer="Scanning in the background shows a notification while it works. It stops by itself when every photo is checked."
+      footer={`Scanning in the background shows a notification while it works. On battery it pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe; while charging it checks every photo.`}
     >
       <ListRow
         icon={WandSparkles}

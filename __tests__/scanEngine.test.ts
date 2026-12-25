@@ -676,4 +676,75 @@ describe('scan engine', () => {
       expect(scannedIds()).toEqual(['a', 'b']);
     });
   });
+
+  describe('far enough ahead', () => {
+    const { pauseWithReady, resumeWithReady } = clutterConfig.onBattery;
+    const BATTERY = { batteryLevel: 80, charging: false, powerSave: false };
+    const EXTRA = 5;
+    const shots = Array.from({ length: pauseWithReady + EXTRA }, (_, i) =>
+      photo(`s${i}`, MARCH - i, `Screenshot_${i}.png`),
+    );
+    /** Long enough for hundreds of photos. */
+    const settleAll = async () => {
+      for (let i = 0; i < 30; i++) {
+        await settle();
+      }
+    };
+    const swipe = (count: number) =>
+      shots
+        .filter(p => !useDecisionsStore.getState().kept.has(p.id))
+        .slice(0, count)
+        .forEach(p => useDecisionsStore.getState().decide(p, 'keep'));
+
+    beforeEach(async () => {
+      useDecisionsStore.setState({ kept: new Set(), marked: new Map() });
+      setLibrary(shots);
+      startScanEngine();
+      await settle();
+      powerListener()(BATTERY);
+      configureScan({ paths: PATHS, canRead: true });
+      await settleAll();
+    });
+    afterEach(() =>
+      useDecisionsStore.setState({ kept: new Set(), marked: new Map() }),
+    );
+
+    it('pauses on battery, and goes on after enough swipes', async () => {
+      expect(status()).toMatchObject({
+        phase: 'paused',
+        pauseReason: 'enough-ready',
+      });
+      expect(scannedIds()).toHaveLength(pauseWithReady);
+      expect(service.stopService).toHaveBeenCalled();
+      expect(releaseHold).toHaveBeenCalled();
+
+      swipe(pauseWithReady - resumeWithReady - 1);
+      await settle();
+      expect(status().pauseReason).toBe('enough-ready');
+      swipe(1);
+      await settleAll();
+      expect(status().phase).toBe('done');
+      expect(scannedIds()).toHaveLength(shots.length);
+    });
+
+    it('checks everything once plugged in', async () => {
+      powerListener()({ ...BATTERY, charging: true });
+      await settleAll();
+      expect(status().phase).toBe('done');
+    });
+
+    it('"Scan anyway" goes on, but a low battery still asks', async () => {
+      analyze.mockImplementationOnce(async () => {
+        powerListener()({ ...BATTERY, batteryLevel: 10 });
+        return RESULT;
+      });
+      resumeScan();
+      await settleAll();
+      expect(status().pauseReason).toBe('low-battery');
+      expect(scannedIds()).toHaveLength(pauseWithReady + 1);
+      resumeScan();
+      await settleAll();
+      expect(status().phase).toBe('done');
+    });
+  });
 });

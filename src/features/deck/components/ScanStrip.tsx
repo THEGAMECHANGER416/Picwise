@@ -32,6 +32,7 @@ const PAUSE_ICON: Record<PauseReason, LucideIcon> = {
   background: Pause,
   'power-saving': BatteryLow,
   'low-battery': BatteryLow,
+  'enough-ready': WandSparkles,
   error: CircleAlert,
 };
 
