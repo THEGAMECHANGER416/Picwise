@@ -159,6 +159,38 @@ The app opens on a deck of the clutter that takes the most space. Swipe **left**
 - Endless animations (pulses, sheens) start only while `useAmbientMotion()` is true, so they rest on a covered or moving screen: each of their frames commits the view tree all screens share.
 - Motion runs on the UI thread (Reanimated + Gesture Handler). One shared drag value drives the tilt, the coloured card glow and stamp, the edge wash, the growing button and the cards rising behind. The value is tagged with the id of the card that owns it, so a card that just moved up never reads the previous card's drag (`swipeMotion.ts`, `SwipeCard.tsx`).
 
+## Releasing
+
+Google Play takes an app bundle signed with the **upload key**. The key and its passwords live outside the repo; never commit them.
+
+One-time setup:
+
+1. Create the folder `.picwise` in your home folder, and in it the key (keytool asks for a password and your name):
+
+   ```sh
+   keytool -genkeypair -v -storetype PKCS12 -keystore picwise-upload.jks -alias picwise -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. Next to it, create `signing.properties`. With PKCS12, both passwords are the same one. In this file a backslash in a password must be doubled.
+
+   ```properties
+   storeFile=picwise-upload.jks
+   storePassword=...
+   keyAlias=picwise
+   keyPassword=...
+   ```
+
+3. Back up both files somewhere safe.
+
+The privacy policy is [`PRIVACY.md`](PRIVACY.md). The app (`PrivacyPolicyRow.tsx`) and the Play Store listing link to it on `main`: update it, and its date, whenever the app starts to store or send something new.
+
+Each release:
+
+1. `npm version patch|minor|major --no-git-tag-version`: Google Play refuses a version it already has.
+2. In `android/`, run `gradlew bundleRelease`. The bundle is `android/app/build/outputs/bundle/release/app-release.aab`.
+
+Without the key, `assembleRelease` still works, signed with the debug key, and `bundleRelease` refuses. A phone can't switch between the two keys: uninstall the app first, which clears its data.
+
 ## Tuning: `src/config/clutterConfig.ts`
 
 One typed, commented file holds every number of this flow: batch sizes, what is scanned first, how sure the AI must be (and how much less for large photos), battery and retry limits. Texts and tests read from it too. Batch sizes apply from the next batch; the rest at once, without scanning again.

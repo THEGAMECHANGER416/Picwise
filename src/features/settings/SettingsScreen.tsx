@@ -25,6 +25,7 @@ import { AiModelSection } from './AiModelSection';
 import { ClassifierBackendSwitch } from './ClassifierBackendSwitch';
 import { ClassifierImageSizeSwitch } from './ClassifierImageSizeSwitch';
 import { PhotoAccessRow } from './PhotoAccessRow';
+import { PrivacyPolicyRow } from './PrivacyPolicyRow';
 import { ScanSection } from './ScanSection';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -60,6 +61,7 @@ export function SettingsScreen(_props: Props) {
           subtitle="No account needed. Internet is only used to download the AI model."
         />
         <PhotoAccessRow />
+        <PrivacyPolicyRow />
       </ListGroup>
 
       <ScanSection />
