@@ -1,3 +1,4 @@
+export { ScreenVisibleProvider, useAmbientMotion } from './ui/ambientMotion';
 export { Banner, type BannerProps } from './ui/Banner';
 export { Button, type ButtonProps } from './ui/Button';
 export { CachedImage, type CachedImageProps } from './ui/CachedImage';

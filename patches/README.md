@@ -3,7 +3,18 @@
 Applied automatically by `patch-package` on every `npm install` (`postinstall`).
 Keep each patch minimal, explain it here, and drop it once fixed upstream.
 
-No patches at the moment. Document each new one here: the patch, why, and when to remove it.
+Document each new one here: the patch, why, and when to remove it.
+
+- **`react-native-haptic-feedback` 3.0.0** (pinned): longer fallback pulses for
+  `selection` (10 → 35 ms), `impactLight` (20 → 45), `impactMedium` (40 → 60)
+  and the success/warning notifications. Apart from those two (always plain
+  pulses, on every phone), they only play on phones whose motor
+  has no haptic primitives (e.g. Galaxy M53), where 10-20 ms ends before the
+  motor has spun up and nothing is felt (Samsung's own taps there are 55 ms).
+  Also marks vibrations as touch feedback on Android 12 and below (upstream
+  does so only from 13), so they obey the system's touch vibration setting.
+  Native code: changing it needs `npm run android`. Remove once upstream's
+  fallbacks can be felt on such phones.
 
 ## Pinned pre-releases (no patch, but pinned exactly on purpose)
 

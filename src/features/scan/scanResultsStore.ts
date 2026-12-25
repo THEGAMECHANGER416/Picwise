@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 
+import { clutterConfig } from '@/config/clutterConfig';
 import type { Photo } from '@/features/gallery/api/mediaLibrary';
 import { logger } from '@/lib/logger';
 import { storage } from '@/lib/storage';
@@ -15,7 +16,7 @@ import {
 /**
  * Every photo the background scan has looked at, grouped by month and
  * persisted to MMKV: one key per month, so saving a result rewrites one
- * month, not the whole library. Writes are batched (WRITE_DELAY_MS) and
+ * month, not the whole library. Writes are batched (`saveResultsEveryMs`) and
  * flushed when the app is backgrounded.
  *
  * Records are replaced, never mutated: a month's object changes identity
@@ -23,29 +24,36 @@ import {
  */
 
 export type MonthRecords = Readonly<Record<string, ScanRecord>>;
+export type ScanResults = Readonly<Record<MonthKey, MonthRecords>>;
+
+/** What is stored about a photo, if anything. */
+export function recordOf(
+  results: ScanResults,
+  photo: Pick<Photo, 'id' | 'takenAt'>,
+): ScanRecord | undefined {
+  return results[monthKeyOf(photo.takenAt)]?.[photo.id];
+}
 
 const INDEX_KEY = 'scan.months';
 const monthStorageKey = (month: MonthKey) => `scan.month.${month}`;
 
 /**
- * Batches the results of a few photos into one write: each one serializes
+ * Results are written every `saveResultsEveryMs`, a few at a time: each write serializes
  * the whole month on the JS thread, which also runs the swipes' callbacks.
  * Flushed when the app goes to the background; a crash loses a few seconds
  * of results at most (they're simply scanned again).
  */
-export const WRITE_DELAY_MS = 5_000;
-
 interface ScanResultsState {
-  byMonth: Readonly<Record<MonthKey, MonthRecords>>;
+  byMonth: ScanResults;
   /** Stores an analysis (or a failure) for a photo. */
   put: (record: ScanRecord) => void;
   /** Counts one more failed attempt for a photo. */
   fail: (photo: Photo) => void;
   /**
-   * Forgets records of photos no longer in a month (deleted, or moved to
-   * another date). `ids` is the month's complete current list.
+   * Forgets records of photos that are gone (deleted, or moved to another
+   * date). `photos` is the complete current library.
    */
-  retain: (month: MonthKey, ids: ReadonlySet<string>) => void;
+  retain: (photos: readonly Photo[]) => void;
   /** Forgets records of these photos, in any month (they were deleted). */
   remove: (ids: ReadonlySet<string>) => void;
   /** Forgets everything (dev tooling). */
@@ -131,7 +139,10 @@ export function flushScanResults(): void {
 function markDirty(month: MonthKey) {
   dirty.add(month);
   if (writeTimer === null) {
-    writeTimer = setTimeout(flushScanResults, WRITE_DELAY_MS);
+    writeTimer = setTimeout(
+      flushScanResults,
+      clutterConfig.scan.saveResultsEveryMs,
+    );
   }
 }
 
@@ -163,6 +174,23 @@ export const useScanResultsStore = create<ScanResultsState>()((set, get) => {
     markDirty(month);
   }
 
+  /** Keeps matching records; months without a change keep their identity. */
+  function filterRecords(keep: (id: string, month: MonthKey) => boolean) {
+    const changed: Record<MonthKey, MonthRecords> = {};
+    for (const [month, records] of Object.entries(get().byMonth)) {
+      const entries = Object.entries(records);
+      const kept = entries.filter(([id]) => keep(id, month));
+      if (kept.length < entries.length) {
+        changed[month] = Object.fromEntries(kept);
+      }
+    }
+    const months = Object.keys(changed);
+    if (months.length > 0) {
+      set(state => ({ byMonth: { ...state.byMonth, ...changed } }));
+      months.forEach(markDirty);
+    }
+  }
+
   subscribeToBackground();
   return {
     byMonth: loadAll(),
@@ -176,38 +204,11 @@ export const useScanResultsStore = create<ScanResultsState>()((set, get) => {
           : 1;
       write({ status: 'failed', version: ANALYSIS_VERSION, photo, attempts });
     },
-    retain: (month, ids) => {
-      const records = get().byMonth[month];
-      if (records === undefined) {
-        return;
-      }
-      const kept = Object.fromEntries(
-        Object.entries(records).filter(([id]) => ids.has(id)),
-      );
-      if (Object.keys(kept).length === Object.keys(records).length) {
-        return;
-      }
-      set(state => ({ byMonth: { ...state.byMonth, [month]: kept } }));
-      markDirty(month);
+    retain: photos => {
+      const monthOf = new Map(photos.map(p => [p.id, monthKeyOf(p.takenAt)]));
+      filterRecords((id, month) => monthOf.get(id) === month);
     },
-    remove: ids => {
-      const byMonth = get().byMonth;
-      const changed: Record<MonthKey, MonthRecords> = {};
-      for (const [month, records] of Object.entries(byMonth)) {
-        if (!Object.keys(records).some(id => ids.has(id))) {
-          continue;
-        }
-        changed[month] = Object.fromEntries(
-          Object.entries(records).filter(([id]) => !ids.has(id)),
-        );
-      }
-      const months = Object.keys(changed);
-      if (months.length === 0) {
-        return;
-      }
-      set(state => ({ byMonth: { ...state.byMonth, ...changed } }));
-      months.forEach(markDirty);
-    },
+    remove: ids => filterRecords(id => !ids.has(id)),
     clear: () => {
       for (const month of Object.keys(get().byMonth)) {
         dirty.add(month);

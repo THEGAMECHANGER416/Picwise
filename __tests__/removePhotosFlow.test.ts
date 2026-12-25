@@ -1,3 +1,4 @@
+import { MAX_REMOVE } from '@/features/gallery/api/mediaLibrary';
 import { useGalleryStore } from '@/features/gallery/galleryStore';
 import {
   removedMessage,
@@ -27,9 +28,9 @@ describe('removeWithConfirmation', () => {
 
   it('asks Android once for all photos, then removes them locally', async () => {
     media.trashPhotos.mockResolvedValue(true);
-    await expect(removeWithConfirmation(photos, 'trash')).resolves.toBe(
-      'removed',
-    );
+    await expect(
+      removeWithConfirmation(photos, 'trash'),
+    ).resolves.toMatchObject({ outcome: 'removed' });
     expect(media.trashPhotos).toHaveBeenCalledTimes(1);
     expect(media.trashPhotos).toHaveBeenCalledWith(['1', '2']);
     expect(removeLocally).toHaveBeenCalledWith(new Set(['1', '2']));
@@ -39,9 +40,9 @@ describe('removeWithConfirmation', () => {
 
   it('changes nothing when the user cancels the system dialog', async () => {
     media.trashPhotos.mockResolvedValue(false);
-    await expect(removeWithConfirmation(photos, 'trash')).resolves.toBe(
-      'cancelled',
-    );
+    await expect(
+      removeWithConfirmation(photos, 'trash'),
+    ).resolves.toMatchObject({ outcome: 'cancelled' });
     expect(removeLocally).not.toHaveBeenCalled();
     expect(forgetPhotos).not.toHaveBeenCalled();
   });
@@ -51,15 +52,15 @@ describe('removeWithConfirmation', () => {
     media.trashPhotos.mockRejectedValueOnce(
       Object.assign(new Error('busy'), { code: 'E_BUSY' }),
     );
-    await expect(removeWithConfirmation(photos, 'trash')).resolves.toBe(
-      'cancelled',
-    );
+    await expect(
+      removeWithConfirmation(photos, 'trash'),
+    ).resolves.toMatchObject({ outcome: 'cancelled' });
     media.trashPhotos.mockRejectedValueOnce(
       Object.assign(new Error('nope'), { code: 'E_DELETE' }),
     );
-    await expect(removeWithConfirmation(photos, 'trash')).resolves.toBe(
-      'failed',
-    );
+    await expect(
+      removeWithConfirmation(photos, 'trash'),
+    ).resolves.toMatchObject({ outcome: 'failed' });
     expect(removeLocally).not.toHaveBeenCalled();
   });
 
@@ -69,12 +70,42 @@ describe('removeWithConfirmation', () => {
       () => new Promise(resolve => (answer = resolve)),
     );
     const first = removeWithConfirmation(photos, 'trash');
-    await expect(removeWithConfirmation(photos, 'trash')).resolves.toBe(
-      'cancelled',
-    );
+    await expect(
+      removeWithConfirmation(photos, 'trash'),
+    ).resolves.toMatchObject({ outcome: 'cancelled' });
     answer(true);
-    await expect(first).resolves.toBe('removed');
+    await expect(first).resolves.toMatchObject({ outcome: 'removed' });
     expect(media.trashPhotos).toHaveBeenCalledTimes(1);
+  });
+
+  it('splits more than Android takes at once, and counts what was confirmed', async () => {
+    const many = Array.from({ length: MAX_REMOVE * 2 + 1 }, (_, i) => ({
+      id: String(i),
+      sizeBytes: 10,
+    }));
+    media.trashPhotos.mockResolvedValue(true);
+    await expect(removeWithConfirmation(many, 'trash')).resolves.toEqual({
+      outcome: 'removed',
+      count: many.length,
+      bytes: many.length * 10,
+    });
+    expect(media.trashPhotos.mock.calls.map(([ids]) => ids.length)).toEqual([
+      MAX_REMOVE,
+      MAX_REMOVE,
+      1,
+    ]);
+
+    // Cancelled in the second dialog: only the first part is gone.
+    removeLocally.mockClear();
+    media.trashPhotos.mockReset();
+    media.trashPhotos.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(removeWithConfirmation(many, 'trash')).resolves.toEqual({
+      outcome: 'removed',
+      count: MAX_REMOVE,
+      bytes: MAX_REMOVE * 10,
+    });
+    expect(media.trashPhotos).toHaveBeenCalledTimes(2);
+    expect(removeLocally).toHaveBeenCalledTimes(1);
   });
 
   it('describes the result', () => {

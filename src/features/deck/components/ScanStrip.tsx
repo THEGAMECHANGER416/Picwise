@@ -1,108 +1,86 @@
-import React, { memo, useEffect } from 'react';
+import React, { memo } from 'react';
 import { Pressable, View } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  FadeIn,
-  FadeOut,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Icon, Text } from '@/components';
 import {
   BatteryLow,
   CircleAlert,
+  type LucideIcon,
   Pause,
   Play,
   WandSparkles,
 } from '@/components/icons';
-import { formatMonthShort } from '@/features/scan/months';
-import type { PauseReason, ScanStatus } from '@/features/scan/scanEngine';
+import { type PauseReason, useScanStatus } from '@/features/scan/scanEngine';
 import { formatCount } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import { motion } from '@/theme';
 
-import { useMonthProgress } from '../useMonthProgress';
+import { useNextBatch } from '../batch/useFinds';
+import { PAUSE_COPY } from '../copy';
+import { ScanProgressBar } from './ScanProgressBar';
 
 export interface ScanStripProps {
-  status: ScanStatus;
   onPause: () => void;
   onResume: () => void;
 }
 
-const PAUSED_TEXT: Record<PauseReason, string> = {
-  user: 'Scan paused',
-  battery: 'Paused to save battery',
-  background: 'Paused while Picwise is closed',
-  error: 'Scan stopped',
+const PAUSE_ICON: Record<PauseReason, LucideIcon> = {
+  user: Pause,
+  background: Pause,
+  'power-saving': BatteryLow,
+  'low-battery': BatteryLow,
+  'enough-ready': WandSparkles,
+  error: CircleAlert,
 };
 
 /**
- * One quiet line under the header: what the background scan is doing, with
- * a thin progress bar and a slow sheen while it works. Collapses when there
- * is nothing to say (done, or waiting on something the deck already shows).
- * Reads the scanned month's progress itself: only this line re-renders as
- * each photo is scanned, not the deck.
+ * One quiet line under the header while there are cards: how far the next
+ * batch is, or why the scan is paused. Collapses when there is nothing to
+ * say. Reads the numbers itself: only this line re-renders as photos are
+ * checked, not the deck.
  */
 export const ScanStrip = memo(function ScanStripView({
-  status,
   onPause,
   onResume,
 }: ScanStripProps) {
-  const { phase, pauseReason, current } = status;
-  const progress = useMonthProgress(current);
-  if (phase === 'scanning' && current !== null) {
-    const done = progress?.done ?? 0;
-    const total = progress?.total ?? 0;
+  const { phase, pauseReason, error } = useScanStatus(
+    useShallow(s => ({
+      phase: s.phase,
+      pauseReason: s.pauseReason,
+      error: s.error,
+    })),
+  );
+  const { found, target } = useNextBatch({ afterOpenBatch: true });
+  if (phase === 'scanning') {
+    const full = found >= target;
     return (
-      <Animated.View
-        entering={FadeIn.duration(motion.duration.slow)}
-        exiting={FadeOut.duration(motion.duration.base)}
-        style={styles.strip}
-      >
+      <Strip>
         <View style={styles.row}>
           <Icon icon={WandSparkles} size={15} color="primaryText" />
           <Text variant="label" color="secondary" style={styles.text} tabular>
-            Finding clutter in {formatMonthShort(current)}
-            {total > 0
-              ? ` · ${formatCount(Math.min(done, total))} / ${formatCount(
-                  total,
-                )}`
-              : ''}
+            {full
+              ? `Next batch ready · ${formatCount(found)} found`
+              : `Next batch · ${formatCount(found)} of ${formatCount(target)}`}
           </Text>
           <StripAction label="Pause" icon={Pause} onPress={onPause} />
         </View>
-        <ProgressBar value={total > 0 ? done / total : 0} />
-      </Animated.View>
+        <ScanProgressBar value={found / target} />
+      </Strip>
     );
   }
   if (phase === 'paused' && pauseReason !== null) {
-    const icon =
-      pauseReason === 'battery'
-        ? BatteryLow
-        : pauseReason === 'error'
-        ? CircleAlert
-        : Pause;
-    const text =
-      pauseReason === 'error' && status.error
-        ? `${PAUSED_TEXT.error} · ${status.error.userMessage}`
-        : PAUSED_TEXT[pauseReason];
+    const { short, action } = PAUSE_COPY[pauseReason];
+    const failed = pauseReason === 'error';
     return (
-      <Animated.View
-        entering={FadeIn.duration(motion.duration.slow)}
-        exiting={FadeOut.duration(motion.duration.base)}
-        style={styles.strip}
-      >
+      <Strip>
         <View style={styles.row}>
           <Icon
-            icon={icon}
+            icon={PAUSE_ICON[pauseReason]}
             size={15}
-            color={pauseReason === 'error' ? 'dangerText' : 'textSecondary'}
+            color={failed ? 'dangerText' : 'textSecondary'}
           />
           <Text
             variant="label"
@@ -110,21 +88,31 @@ export const ScanStrip = memo(function ScanStripView({
             style={styles.text}
             numberOfLines={2}
           >
-            {text}
+            {failed && error !== null
+              ? `${short} · ${error.userMessage}`
+              : short}
           </Text>
-          {pauseReason === 'user' || pauseReason === 'error' ? (
-            <StripAction
-              label={pauseReason === 'error' ? 'Retry' : 'Resume'}
-              icon={Play}
-              onPress={onResume}
-            />
+          {action !== null ? (
+            <StripAction label={action} icon={Play} onPress={onResume} />
           ) : null}
         </View>
-      </Animated.View>
+      </Strip>
     );
   }
   return null;
 });
+
+function Strip({ children }: { children: React.ReactNode }) {
+  return (
+    <Animated.View
+      entering={FadeIn.duration(motion.duration.slow)}
+      exiting={FadeOut.duration(motion.duration.base)}
+      style={styles.strip}
+    >
+      {children}
+    </Animated.View>
+  );
+}
 
 function StripAction({
   label,
@@ -132,7 +120,7 @@ function StripAction({
   onPress,
 }: {
   label: string;
-  icon: typeof Pause;
+  icon: LucideIcon;
   onPress: () => void;
 }) {
   return (
@@ -154,48 +142,6 @@ function StripAction({
   );
 }
 
-/** Animated width, plus a soft sheen sweeping across while it works. */
-function ProgressBar({ value }: { value: number }) {
-  const reduceMotion = useReducedMotion();
-  const width = useSharedValue(value);
-  const sheen = useSharedValue(0);
-
-  useEffect(() => {
-    width.value = withTiming(Math.min(1, Math.max(0, value)), {
-      duration: 400,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [value, width]);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      return;
-    }
-    sheen.value = withRepeat(
-      withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.quad) }),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(sheen);
-  }, [reduceMotion, sheen]);
-
-  const fillStyle = useAnimatedStyle(() => ({
-    width: `${Math.max(2, width.value * 100)}%`,
-  }));
-  const sheenStyle = useAnimatedStyle(() => ({
-    left: `${-30 + sheen.value * 130}%`,
-    opacity: 1 - sheen.value * 0.6,
-  }));
-
-  return (
-    <View style={styles.track} importantForAccessibility="no-hide-descendants">
-      <Animated.View style={[styles.fill, fillStyle]}>
-        <Animated.View style={[styles.sheen, sheenStyle]} />
-      </Animated.View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create(theme => ({
   strip: {
     marginHorizontal: theme.spacing.lg,
@@ -213,25 +159,4 @@ const styles = StyleSheet.create(theme => ({
     backgroundColor: theme.colors.primaryMuted,
   },
   pressed: { opacity: 0.7 },
-  track: {
-    height: 3,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceMuted,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primary,
-    overflow: 'hidden',
-    boxShadow: `0px 0px 6px 0px ${theme.colors.primary}`,
-  },
-  sheen: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: '30%',
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
-    borderRadius: theme.radii.full,
-  },
 }));

@@ -14,7 +14,7 @@ const FEATURES: readonly Feature[] = [
   {
     icon: Copy,
     title: 'Finds the clutter',
-    description: 'Duplicates, blurry shots, screenshots and more.',
+    description: 'Blurry shots, screenshots, old downloads and more.',
   },
   {
     icon: Smartphone,

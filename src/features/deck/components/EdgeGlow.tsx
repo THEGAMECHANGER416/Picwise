@@ -1,71 +1,96 @@
 import React from 'react';
 import { View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { StyleSheet } from 'react-native-unistyles';
 
-import { clamp, type SwipeValues } from '../swipeMotion';
+import { withAlpha } from '@/lib/color';
+
+import {
+  clamp,
+  SWIPE_TONES,
+  type SwipeDirection,
+  type SwipeTone,
+  type SwipeValues,
+} from '../swipeMotion';
 
 /**
- * A soft wash of colour rising from the screen edge the card is heading to:
- * red on the left (delete), green on the right (keep). Opacity only, driven
- * by the swipe's glow value: nothing re-renders while dragging.
+ * A soft wash of colour rising from the screen edge the card is heading to,
+ * in the colour of what that side does. Opacity only, driven by the swipe's
+ * shared values: nothing re-renders while dragging.
+ *
+ * One wash per side and colour: the glow of a swiped card fades out in its
+ * own colour, also when the next card's sides have others.
  */
 export function EdgeGlow({ values }: { values: SwipeValues }) {
-  const { theme } = useUnistyles();
-  const { glow } = values;
-
-  const leftStyle = useAnimatedStyle(() => ({
-    opacity: clamp(-glow.value, 0, 1),
-  }));
-  const rightStyle = useAnimatedStyle(() => ({
-    opacity: clamp(glow.value, 0, 1),
-  }));
-
   return (
     <View style={styles.root} pointerEvents="none">
-      <Animated.View style={[styles.side, styles.left, leftStyle]}>
-        <Wash id="glowLeft" color={theme.colors.danger} fromLeft />
-      </Animated.View>
-      <Animated.View style={[styles.side, styles.right, rightStyle]}>
-        <Wash id="glowRight" color={theme.colors.success} fromLeft={false} />
-      </Animated.View>
+      {SWIPE_TONES.map(tone => (
+        <React.Fragment key={tone}>
+          <Wash direction="left" tone={tone} values={values} />
+          <Wash direction="right" tone={tone} values={values} />
+        </React.Fragment>
+      ))}
     </View>
   );
 }
 
 function Wash({
-  id,
-  color,
-  fromLeft,
+  direction,
+  tone,
+  values: { glow, tones },
 }: {
-  id: string;
-  color: string;
-  fromLeft: boolean;
+  direction: SwipeDirection;
+  tone: SwipeTone;
+  values: SwipeValues;
 }) {
+  const styled = styles.useVariants({ direction, tone });
+  const sign = direction === 'left' ? -1 : 1;
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity:
+      tones.value[direction] === tone ? clamp(sign * glow.value, 0, 1) : 0,
+  }));
   return (
-    <Svg width="100%" height="100%">
-      <Defs>
-        <LinearGradient
-          id={id}
-          x1={fromLeft ? '0' : '1'}
-          y1="0"
-          x2={fromLeft ? '1' : '0'}
-          y2="0"
-        >
-          <Stop offset="0" stopColor={color} stopOpacity="0.42" />
-          <Stop offset="0.45" stopColor={color} stopOpacity="0.12" />
-          <Stop offset="1" stopColor={color} stopOpacity="0" />
-        </LinearGradient>
-      </Defs>
-      <Rect width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
+    <Animated.View style={[styled.side, animatedStyle]}>
+      <View style={styled.wash} />
+    </Animated.View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject },
-  side: { position: 'absolute', top: 0, bottom: 0, width: '42%' },
-  left: { left: 0 },
-  right: { right: 0 },
+const styles = StyleSheet.create(theme => {
+  /** Strongest at the screen edge. */
+  const wash = (to: SwipeDirection, color: string) => ({
+    backgroundImage: `linear-gradient(to ${to}, ${withAlpha(
+      color,
+      0.42,
+    )} 0%, ${withAlpha(color, 0.12)} 45%, ${withAlpha(color, 0)} 100%)`,
+  });
+  const { danger, success, primary } = theme.colors;
+  return {
+    root: { ...StyleSheet.absoluteFillObject },
+    side: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: '42%',
+      variants: {
+        direction: { left: { left: 0 }, right: { right: 0 } },
+        tone: { danger: {}, success: {}, brand: {} },
+      },
+    },
+    wash: {
+      flex: 1,
+      variants: {
+        direction: { left: {}, right: {} },
+        tone: { danger: {}, success: {}, brand: {} },
+      },
+      compoundVariants: [
+        { direction: 'left', tone: 'danger', styles: wash('right', danger) },
+        { direction: 'left', tone: 'success', styles: wash('right', success) },
+        { direction: 'left', tone: 'brand', styles: wash('right', primary) },
+        { direction: 'right', tone: 'danger', styles: wash('left', danger) },
+        { direction: 'right', tone: 'success', styles: wash('left', success) },
+        { direction: 'right', tone: 'brand', styles: wash('left', primary) },
+      ],
+    },
+  };
 });

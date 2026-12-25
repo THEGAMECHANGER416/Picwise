@@ -11,15 +11,12 @@ const clearSelection = () => useSelectionStore.getState().clear();
  * Keeps the grid selection consistent with the screen around it:
  * - photos that disappear (deleted, reloaded away) leave the selection;
  * - Android back exits selection mode instead of leaving the screen;
- * - the selection is dropped when photos become unreadable (its back handler
- *   would otherwise swallow a press on the no-access screen) and on unmount.
+ * - the selection is dropped on unmount: leaving the screen, or photos
+ *   becoming unreadable (the grid makes way for the no-access screen).
  *
  * Returns whether selection mode is active.
  */
-export function useSelectionLifecycle(
-  photos: readonly Photo[],
-  readable: boolean,
-): boolean {
+export function useSelectionLifecycle(photos: readonly Photo[]): boolean {
   const selecting = useIsSelecting();
 
   useEffect(() => {
@@ -28,12 +25,6 @@ export function useSelectionLifecycle(
       selection.prune(new Set(photos.map(p => p.id)));
     }
   }, [photos]);
-
-  useEffect(() => {
-    if (!readable) {
-      clearSelection();
-    }
-  }, [readable]);
 
   useEffect(() => clearSelection, []);
 

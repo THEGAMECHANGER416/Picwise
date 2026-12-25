@@ -24,12 +24,13 @@ import { CachedImage } from '@/components';
 import { noteInteraction, setTouching } from '@/features/scan/interactionGate';
 import { haptics } from '@/lib/haptics';
 
-import type { DeckCard } from '../deckModel';
+import { kindOf } from '../cards/cardKinds';
+import type { DeckCard, PhotoCard } from '../cards/deckCard';
+import { type SwipeSides, swipeSides } from '../cards/swipeSides';
 import {
   type CardMotion,
   clamp,
   COMMIT_FRACTION,
-  COMMIT_VELOCITY,
   createMotionPool,
   ENTER_SPRING,
   FLY_OUT_MAX_MS,
@@ -39,6 +40,7 @@ import {
   GLOW_FADE_MS,
   MOUNTED_CARDS,
   PEEK_DELAY_MS,
+  releaseDirection,
   RETURN_SPRING,
   type SwipeDirection,
   type SwipeValues,
@@ -59,10 +61,11 @@ export interface CardStackProps {
   /** The card that should fly back in (just undone), if any. */
   entering: { id: string; from: SwipeDirection } | null;
   onSwiped: (card: DeckCard, direction: SwipeDirection) => void;
-  onPeek: (card: DeckCard | null) => void;
+  /** A photo was held: show it whole. */
+  onPeek: (card: PhotoCard) => void;
 }
 
-/** Photos decoded ahead of the mounted cards. */
+/** Cards whose image is decoded ahead of the mounted cards. */
 const PRELOAD_AHEAD = 5;
 
 /**
@@ -75,7 +78,9 @@ const PRELOAD_AHEAD = 5;
  * next card is mounted (and decoded) before it is needed: 3 cards show, a
  * 4th waits invisible behind them.
  *
- * Cards are keyed by photo, so a card that moves up stays mounted and only
+ * It treats every kind of card alike; how they differ is in cards/.
+ *
+ * Cards are keyed by id, so a card that moves up stays mounted and only
  * its position changes; a swiped card stays mounted until it is off screen.
  */
 export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
@@ -83,7 +88,7 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
     { cards, width, height, values, entering, onSwiped, onPeek },
     ref,
   ) {
-    const { glow } = values;
+    const { glow, tones } = values;
     const threshold = width * COMMIT_FRACTION;
     const [pool] = useState(createMotionPool);
     /** Shown card ids, top first: flying-out ones, then the deck's. */
@@ -93,8 +98,6 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
     const grabbed = useSharedValue({ x: 0, y: 0 });
     /** Past the commit distance (for the one-time haptic). */
     const armed = useSharedValue(false);
-    /** A card is held open (peek), to close on any release. */
-    const peeking = useSharedValue(false);
 
     /** Swiped cards still flying out (already gone from `cards`). */
     // A ref, not state: it must already hold a swiped card in the render
@@ -109,8 +112,10 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
 
     // ---------------------------------------------------- motion lending
 
-    /** Photo id → pool index, for every card shown. */
+    /** Card id → pool index, for every card shown. */
     const [lent] = useState(() => new Map<string, number>());
+    /** Card id → the sides its motion's traits were set from. */
+    const [traitsOf] = useState(() => new Map<string, SwipeSides>());
     const handledEntering = useRef<CardStackProps['entering']>(null);
 
     /**
@@ -145,18 +150,18 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
     };
 
     const mounted = cards.slice(0, MOUNTED_CARDS);
-    const mountedIds = new Set(mounted.map(c => c.photo.id));
+    const mountedIds = new Set(mounted.map(c => c.id));
     // An undone card that was still flying is back in the deck.
-    const flying = leaving.current.filter(c => !mountedIds.has(c.photo.id));
+    const flying = leaving.current.filter(c => !mountedIds.has(c.id));
     // Top first.
     const shown: { card: DeckCard; index: number }[] = [];
     for (const card of [...flying, ...mounted]) {
-      const index = motionIndex(card.photo.id);
+      const index = motionIndex(card.id);
       if (index !== undefined) {
         shown.push({ card, index });
       }
     }
-    const shownKey = shown.map(s => s.card.photo.id).join('|');
+    const shownKey = shown.map(s => s.card.id).join('|');
 
     useLayoutEffect(() => {
       const ids = shownKey === '' ? [] : shownKey.split('|');
@@ -164,11 +169,27 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       for (const [id, index] of lent) {
         if (!live.has(id)) {
           lent.delete(id);
+          traitsOf.delete(id);
           pool[index]!.id.value = '';
         }
       }
       order.value = ids;
-    }, [shownKey, lent, pool, order]);
+    }, [shownKey, lent, traitsOf, pool, order]);
+
+    // What a side does can change while its card shows (the last marked
+    // photo was taken back in Review).
+    useLayoutEffect(() => {
+      for (const { card, index } of shown) {
+        const sides = swipeSides(card);
+        if (traitsOf.get(card.id) !== sides) {
+          traitsOf.set(card.id, sides);
+          pool[index]!.traits.value = {
+            tones: { left: sides.left.tone, right: sides.right.tone },
+            peekable: kindOf(card).peekable,
+          };
+        }
+      }
+    });
 
     // An undone card flies back in from the side it left (from wherever it
     // is, if it was still flying out).
@@ -187,29 +208,25 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
 
     const handleCommitted = useCallback(
       (id: string, direction: SwipeDirection) => {
-        const card = latest.current.cards.find(c => c.photo.id === id);
+        const card = latest.current.cards.find(c => c.id === id);
         if (card === undefined) {
           return;
         }
-        leaving.current = [
-          ...leaving.current.filter(c => c.photo.id !== id),
-          card,
-        ];
+        leaving.current = [...leaving.current.filter(c => c.id !== id), card];
         rerender();
         latest.current.onSwiped(card, direction);
       },
       [],
     );
     const handleLeft = useCallback((id: string) => {
-      leaving.current = leaving.current.filter(c => c.photo.id !== id);
+      leaving.current = leaving.current.filter(c => c.id !== id);
       rerender();
     }, []);
-    const handlePeek = useCallback((id: string | null) => {
-      latest.current.onPeek(
-        id === null
-          ? null
-          : latest.current.cards.find(c => c.photo.id === id) ?? null,
-      );
+    const handlePeek = useCallback((id: string) => {
+      const card = latest.current.cards.find(c => c.id === id);
+      if (card?.kind === 'photo') {
+        latest.current.onPeek(card);
+      }
     }, []);
 
     const { gesture, swipeTop } = useMemo(() => {
@@ -232,6 +249,7 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
           FLY_OUT_MIN_MS,
           FLY_OUT_MAX_MS,
         );
+        tones.value = motion.traits.value.tones;
         glow.value = withTiming(0, { duration: GLOW_FADE_MS });
         motion.y.value = withTiming(motion.y.value - 24, { duration });
         motion.x.value = withTiming(
@@ -266,6 +284,7 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
             // Caught mid-spring (or mid-return): carry on from there.
             const motion = pool[index]!;
             motion.returning.value = false;
+            tones.value = motion.traits.value.tones;
             grabbed.value = { x: motion.x.value, y: motion.y.value };
           }
         })
@@ -284,25 +303,20 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
             scheduleOnRN(haptics.selection);
           }
         })
-        .onEnd(event => {
+        .onEnd((event, completed) => {
           const index = dragging.value;
           if (index < 0 || pool[index]!.gone.value) {
             return;
           }
           const motion = pool[index]!;
-          const x = motion.x.value;
-          const flick =
-            Math.abs(event.velocityX) > COMMIT_VELOCITY &&
-            Math.abs(event.velocityX) > Math.abs(event.velocityY);
-          // A flick decides the direction even against the drag.
-          const direction: SwipeDirection = flick
-            ? event.velocityX < 0
-              ? 'left'
-              : 'right'
-            : x < 0
-            ? 'left'
-            : 'right';
-          if (flick || Math.abs(x) > threshold) {
+          const direction = releaseDirection(
+            motion.x.value,
+            event.velocityX,
+            event.velocityY,
+            threshold,
+            completed,
+          );
+          if (direction !== null) {
             scheduleOnRN(haptics.light);
             flyOut(index, direction, event.velocityX);
           } else {
@@ -327,20 +341,19 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       const peek = Gesture.LongPress()
         .minDuration(PEEK_DELAY_MS)
         .maxDistance(12)
+        // Out of the race at once on a card without a peek: winning it
+        // would cancel the drag of a finger that rested first.
+        .onTouchesDown((_event, manager) => {
+          const index = topMotionIndex(pool, order.value);
+          if (index < 0 || !pool[index]!.traits.value.peekable) {
+            manager.fail();
+          }
+        })
         .onStart(() => {
           const index = topMotionIndex(pool, order.value);
           if (index >= 0) {
-            peeking.value = true;
             scheduleOnRN(haptics.longPress);
             scheduleOnRN(handlePeek, pool[index]!.id.value);
-          }
-        })
-        // On any release: a finger that drifts while holding cancels the
-        // press instead of ending it, and the peek must still close.
-        .onFinalize(() => {
-          if (peeking.value) {
-            peeking.value = false;
-            scheduleOnRN(handlePeek, null);
           }
         });
 
@@ -351,8 +364,8 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       dragging,
       grabbed,
       armed,
-      peeking,
       glow,
+      tones,
       width,
       threshold,
       handleCommitted,
@@ -373,7 +386,8 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
 
     const preloadKey = cards
       .slice(MOUNTED_CARDS, MOUNTED_CARDS + PRELOAD_AHEAD)
-      .map(c => c.photo.uri)
+      .map(c => kindOf(c).preloadUri?.(c))
+      .filter(uri => uri !== undefined)
       .join('|');
     useEffect(() => {
       if (preloadKey) {
@@ -381,7 +395,7 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
       }
     }, [preloadKey]);
 
-    const topId = mounted[0]?.photo.id;
+    const topId = mounted[0]?.id;
     return (
       <GestureDetector gesture={gesture}>
         <View
@@ -394,14 +408,14 @@ export const CardStack = forwardRef<CardStackHandle, CardStackProps>(
           {/* Bottom card first: later siblings draw on top. */}
           {[...shown].reverse().map(({ card, index }) => (
             <SwipeCard
-              key={card.photo.id}
+              key={card.id}
               card={card}
               motion={pool[index]!}
               pool={pool}
               order={order}
               width={width}
               height={height}
-              isTop={card.photo.id === topId}
+              isTop={card.id === topId}
               onAccessibilitySwipe={swipe}
             />
           ))}

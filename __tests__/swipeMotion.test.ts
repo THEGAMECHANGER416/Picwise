@@ -1,6 +1,7 @@
 import {
   type CardMotion,
   layoutAt,
+  releaseDirection,
   STACK_LAYOUT,
   stackSlot,
   topMotionIndex,
@@ -15,6 +16,7 @@ function motion(id: string, x = 0, gone = false): CardMotion {
     y: value(0),
     gone: value(gone),
     returning: value(false),
+    traits: value(null),
   } as unknown as CardMotion;
 }
 
@@ -69,5 +71,21 @@ describe('layoutAt', () => {
     expect(half.opacity).toBeCloseTo(0.3);
     expect(half.translateY).toBeCloseTo(35);
     expect(layoutAt(STACK_LAYOUT.length - 1).opacity).toBe(0);
+  });
+});
+
+describe('releaseDirection', () => {
+  it('commits past the threshold or on a flick', () => {
+    expect(releaseDirection(120, 0, 0, THRESHOLD, true)).toBe('right');
+    expect(releaseDirection(-120, 0, 0, THRESHOLD, true)).toBe('left');
+    expect(releaseDirection(20, 2000, 0, THRESHOLD, true)).toBe('right');
+    expect(releaseDirection(50, -2000, 0, THRESHOLD, true)).toBe('left');
+    expect(releaseDirection(20, 0, 0, THRESHOLD, true)).toBeNull();
+    expect(releaseDirection(20, 2000, 3000, THRESHOLD, true)).toBeNull();
+  });
+
+  it('decides nothing when Android took the touch away', () => {
+    expect(releaseDirection(20, 2000, 0, THRESHOLD, false)).toBeNull();
+    expect(releaseDirection(-150, 0, 0, THRESHOLD, false)).toBeNull();
   });
 });

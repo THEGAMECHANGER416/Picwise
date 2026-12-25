@@ -30,9 +30,6 @@ import com.facebook.react.common.LifecycleState
 import com.picwise.app.specs.NativeMediaLibrarySpec
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Calendar
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -130,50 +127,22 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
   // ---------------------------------------------------------------- reads
 
   override fun getPhotos(limit: Double, cursor: String?, promise: Promise) =
-      runAsync(promise) { queryPage(null, limit, cursor) }
+      runAsync(promise) { queryPage(limit, cursor) }
 
-  override fun getPhotosInRange(
-      startMs: Double,
-      endMs: Double,
-      limit: Double,
-      cursor: String?,
-      promise: Promise,
-  ) = runAsync(promise) { queryPage(TakenRange(startMs.toLong(), endMs.toLong()), limit, cursor) }
-
-  /**
-   * One keyset page, optionally limited to photos taken in [range]. "Taken"
-   * is DATE_TAKEN, or DATE_ADDED when there is none: the same rule as
-   * `takenAt` in [readPhoto], so a photo is always in the month JS expects.
-   */
-  private fun queryPage(range: TakenRange?, limit: Double, cursor: String?): WritableMap {
+  /** One keyset page. */
+  private fun queryPage(limit: Double, cursor: String?): WritableMap {
     val pageSize = limit.toInt().coerceIn(1, MAX_PAGE_SIZE)
     val after = cursor?.let(PageCursor::decode)
 
-    val clauses = mutableListOf<String>()
-    val args = mutableListOf<String>()
-    if (range != null) {
-      clauses +=
-          "(($DATE_TAKEN >= ? AND $DATE_TAKEN < ?) OR " +
-              "(($DATE_TAKEN IS NULL OR $DATE_TAKEN <= 0) AND $DATE_ADDED >= ? AND $DATE_ADDED < ?))"
-      args += range.startMs.toString()
-      args += range.endMs.toString()
-      // DATE_ADDED is in seconds: round the bounds up so [start, end) holds.
-      args += Math.floorDiv(range.startMs + 999, 1000L).toString()
-      args += Math.floorDiv(range.endMs + 999, 1000L).toString()
-    }
-    if (after != null) {
-      clauses += "($DATE_ADDED < ? OR ($DATE_ADDED = ? AND $ID < ?))"
-      args += after.dateAdded.toString()
-      args += after.dateAdded.toString()
-      args += after.id.toString()
-    }
-    val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+    val selection = after?.let { "($DATE_ADDED < ? OR ($DATE_ADDED = ? AND $ID < ?))" }
+    val args =
+        after?.let { arrayOf(it.dateAdded.toString(), it.dateAdded.toString(), it.id.toString()) }
 
     val items = Arguments.createArray()
     var last: PageCursor? = null
     var count = 0
 
-    query(PHOTO_PROJECTION, selection, args.takeIf { it.isNotEmpty() }?.toTypedArray(), SORT_ORDER, pageSize)
+    query(PHOTO_PROJECTION, selection, args, SORT_ORDER, pageSize)
         ?.use { c ->
           val columns = PhotoColumns(c)
           while (c.moveToNext()) {
@@ -193,40 +162,6 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
       else putNull("nextCursor")
     }
   }
-
-  /**
-   * Groups every photo by the calendar month it was taken in (device time
-   * zone), reading only the date and size columns.
-   */
-  override fun getMonthSummaries(promise: Promise) =
-      runAsync(promise) {
-        val counts = HashMap<Int, Int>()
-        val bytes = HashMap<Int, Long>()
-        val calendar = Calendar.getInstance(TimeZone.getDefault())
-        query(arrayOf(DATE_TAKEN, DATE_ADDED, MediaStore.MediaColumns.SIZE), null, null, null, null)
-            ?.use { c ->
-              val takenColumn = c.getColumnIndexOrThrow(DATE_TAKEN)
-              val addedColumn = c.getColumnIndexOrThrow(DATE_ADDED)
-              val sizeColumn = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-              while (c.moveToNext()) {
-                val taken = c.getLong(takenColumn)
-                calendar.timeInMillis = if (taken > 0) taken else c.getLong(addedColumn) * 1000
-                val key = calendar.get(Calendar.YEAR) * 100 + calendar.get(Calendar.MONTH) + 1
-                counts[key] = (counts[key] ?: 0) + 1
-                bytes[key] = (bytes[key] ?: 0L) + c.getLong(sizeColumn)
-              }
-            }
-        Arguments.createArray().apply {
-          counts.keys.sortedDescending().forEach { key ->
-            pushMap(
-                Arguments.createMap().apply {
-                  putString("month", "%04d-%02d".format(Locale.ROOT, key / 100, key % 100))
-                  putDouble("count", (counts[key] ?: 0).toDouble())
-                  putDouble("totalBytes", (bytes[key] ?: 0L).toDouble())
-                })
-          }
-        }
-      }
 
   override fun filterExistingPhotos(ids: ReadableArray, promise: Promise) =
       runAsync(promise) {
@@ -483,8 +418,6 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
    * row it indexes. Order is "recently added" (what system galleries call
    * Recents), not capture date.
    */
-  private data class TakenRange(val startMs: Long, val endMs: Long)
-
   private data class PageCursor(val dateAdded: Long, val id: Long) {
     fun encode(): String = "$dateAdded:$id"
 
@@ -500,7 +433,6 @@ class MediaLibraryModule(context: ReactApplicationContext) : NativeMediaLibraryS
   private companion object {
     const val ID = BaseColumns._ID
     const val DATE_ADDED = MediaStore.MediaColumns.DATE_ADDED
-    const val DATE_TAKEN = MediaStore.MediaColumns.DATE_TAKEN
     const val SORT_ORDER = "$DATE_ADDED DESC, $ID DESC"
     const val EXISTS_CHUNK = 500
     const val MAX_PAGE_SIZE = 500

@@ -1,26 +1,26 @@
 import { AppState } from 'react-native';
 
+import { clutterConfig } from '@/config/clutterConfig';
 import { analyzePhoto } from '@/features/classifier/analyzePhoto';
 import type { Classification } from '@/features/classifier/classifier';
 import { holdClassifier } from '@/features/classifier/classifier';
 import type { Photo } from '@/features/gallery/api/mediaLibrary';
-import { monthKeyOf, monthRange } from '@/features/scan/months';
+import { usePhotoAccessStore } from '@/features/permissions/usePhotoAccess';
+import { useDecisionsStore } from '@/features/scan/decisionsStore';
 import {
   configureScan,
-  MAX_CONSECUTIVE_FAILURES,
   pauseScan,
   resetScanEngineForTests,
   resumeScan,
-  setScanFocus,
   startScanEngine,
   useScanStatus,
 } from '@/features/scan/scanEngine';
-import { MAX_ATTEMPTS } from '@/features/scan/scanRecord';
 import {
   resetScanResultsForTests,
   useScanResultsStore,
 } from '@/features/scan/scanResultsStore';
 import { AppError } from '@/lib/errors';
+import { storage } from '@/lib/storage';
 import NativeMediaLibrary from '@/native/specs/NativeMediaLibrary';
 import NativeScanService, {
   type NativePowerState,
@@ -44,16 +44,25 @@ const hold = holdClassifier as jest.Mock;
 const media = NativeMediaLibrary as jest.Mocked<typeof NativeMediaLibrary>;
 const service = NativeScanService as jest.Mocked<typeof NativeScanService>;
 
+const {
+  maxAttemptsPerPhoto: MAX_ATTEMPTS,
+  maxFailuresInARow: MAX_CONSECUTIVE_FAILURES,
+} = clutterConfig.scan;
 const PATHS = { model: '/m.gguf', mmproj: '/p.gguf' };
 const MARCH = new Date(2026, 2, 10).getTime();
 const FEB = new Date(2026, 1, 10).getTime();
 
-const photo = (id: string, takenAt: number, name = `IMG_${id}.jpg`): Photo => ({
+const photo = (
+  id: string,
+  takenAt: number,
+  name = `IMG_${id}.jpg`,
+  sizeBytes = 1000,
+): Photo => ({
   id,
   uri: `content://media/external/images/media/${id}`,
   width: 100,
   height: 100,
-  sizeBytes: 1000,
+  sizeBytes,
   takenAt,
   mimeType: 'image/jpeg',
   bucket: name.startsWith('Screenshot') ? 'Screenshots' : 'Camera',
@@ -78,11 +87,29 @@ const RESULT: Classification = {
   },
   subtype: { label: 'chat', probability: 1, probabilities: { chat: 1 } },
   quality: null,
-  clutter: { probability: 0.8, reasons: [] },
+  clutter: { probability: 0.8, isClutter: true, reasons: [] },
   inputTokens: 1,
   durationMs: 1,
   backend: 'cpu',
   imageSize: 'small',
+};
+
+const NOT_CLUTTER: Classification = {
+  ...RESULT,
+  kind: {
+    label: 'camera photo',
+    probabilities: {
+      ...RESULT.kind.probabilities,
+      'camera photo': 1,
+      screenshot: 0,
+    },
+    modelProbabilities: {
+      ...RESULT.kind.modelProbabilities,
+      'camera photo': 1,
+      screenshot: 0,
+    },
+  },
+  subtype: { label: 'people', probability: 1, probabilities: { people: 1 } },
 };
 
 let library: Photo[] = [];
@@ -90,20 +117,12 @@ let releaseHold: jest.Mock;
 
 function setLibrary(photos: Photo[]) {
   library = photos;
-  const months = new Map<string, { count: number; totalBytes: number }>();
-  for (const p of photos) {
-    const key = monthKeyOf(p.takenAt);
-    const entry = months.get(key) ?? { count: 0, totalBytes: 0 };
-    months.set(key, {
-      count: entry.count + 1,
-      totalBytes: entry.totalBytes + p.sizeBytes,
-    });
-  }
-  media.getMonthSummaries.mockResolvedValue(
-    [...months.entries()]
-      .sort(([a], [b]) => (a < b ? 1 : -1))
-      .map(([month, stats]) => ({ month, ...stats })),
-  );
+}
+
+/** What Android does when photos are added or deleted. */
+function libraryChanged() {
+  const calls = media.onLibraryChanged.mock.calls;
+  (calls[calls.length - 1]![0] as (at: number) => void)(Date.now());
 }
 
 /** Lets the engine's promise chains run to rest. */
@@ -127,6 +146,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   resetScanEngineForTests();
   resetScanResultsForTests();
+  storage.remove('scan.inFlight');
   (AppState as { currentState: unknown }).currentState = 'active';
   analyze.mockReset().mockResolvedValue(RESULT);
   releaseHold = jest.fn();
@@ -135,10 +155,15 @@ beforeEach(() => {
   service.stopService.mockClear();
   service.startKeepAlive.mockClear();
   service.stopKeepAlive.mockClear();
-  media.getPhotosInRange.mockImplementation(async (startMs, endMs) => ({
-    items: library.filter(p => p.takenAt >= startMs && p.takenAt < endMs),
-    nextCursor: null,
-  }));
+  // Small pages, so loading always takes several.
+  media.getPhotos.mockReset().mockImplementation(async (_limit, cursor) => {
+    const start = Number(cursor ?? 0);
+    const end = start + 2;
+    return {
+      items: library.slice(start, end),
+      nextCursor: end < library.length ? String(end) : null,
+    };
+  });
   setLibrary([]);
 });
 
@@ -146,30 +171,30 @@ afterEach(() => jest.restoreAllMocks());
 afterAll(() => resetScanEngineForTests());
 
 describe('scan engine', () => {
-  it('waits for the model, then scans newest month first, clutter first', async () => {
+  it('waits for the model, then scans the most space to win first', async () => {
     setLibrary([
-      photo('feb', FEB),
-      photo('cam', MARCH),
-      photo('shot', MARCH - 1000, 'Screenshot_1.png'),
+      photo('small', MARCH),
+      photo('cam', FEB, 'IMG_cam.jpg', 25_000_000),
+      photo('shot', FEB, 'Screenshot_1.png'),
     ]);
     startScanEngine();
     configureScan({ paths: null, canRead: true });
     await settle();
     expect(status().phase).toBe('waiting-model');
-    expect(status().months?.map(m => m.month)).toEqual(['2026-03', '2026-02']);
+    expect(status().library).toEqual({ count: 3, bytes: 25_002_000 });
     expect(analyze).not.toHaveBeenCalled();
 
     configureScan({ paths: PATHS, canRead: true });
     await settle();
-    expect(scannedIds()).toEqual(['shot', 'cam', 'feb']);
+    expect(scannedIds()).toEqual(['cam', 'shot', 'small']);
     expect(status().phase).toBe('done');
     // Never the GPU: it stalls the whole phone's display.
     expect(analyze.mock.calls.every(call => call[2].backend === 'cpu')).toBe(
       true,
     );
     expect(
-      Object.keys(useScanResultsStore.getState().byMonth['2026-03'] ?? {}),
-    ).toEqual(['shot', 'cam']);
+      Object.keys(useScanResultsStore.getState().byMonth['2026-02'] ?? {}),
+    ).toEqual(['cam', 'shot']);
 
     // Service, keep-alive and classifier hold wrap the work, and end with it.
     expect(service.startService).toHaveBeenCalledTimes(1);
@@ -179,13 +204,68 @@ describe('scan engine', () => {
     expect(releaseHold).toHaveBeenCalled();
   });
 
-  it('scans the focused month first', async () => {
-    setLibrary([photo('mar', MARCH), photo('feb', FEB)]);
+  it('starts over when the library changes, also while loading it', async () => {
+    setLibrary([photo('a', MARCH), photo('b', MARCH - 1), photo('c', FEB)]);
+    let finish: (value: Classification) => void = () => undefined;
+    analyze.mockImplementationOnce(
+      () => new Promise(resolve => (finish = resolve)),
+    );
     startScanEngine();
-    setScanFocus('2026-02');
     configureScan({ paths: PATHS, canRead: true });
     await settle();
-    expect(scannedIds()).toEqual(['feb', 'mar']);
+    expect(scannedIds()).toEqual(['a']);
+
+    // 'b' is deleted elsewhere, a big 'd' arrives, in two events.
+    useDecisionsStore.getState().decide(photo('b', MARCH - 1), 'delete');
+    useDecisionsStore.getState().decide(photo('gone', MARCH), 'keep');
+    setLibrary([
+      photo('a', MARCH),
+      photo('c', FEB),
+      photo('d', FEB, 'IMG_d.jpg', 9_000),
+    ]);
+    libraryChanged();
+    libraryChanged();
+    finish(RESULT);
+    await settle();
+    expect(scannedIds()).toEqual(['a', 'd', 'c']);
+    expect(status()).toMatchObject({ phase: 'done', library: { count: 3 } });
+    // Gone photos leave Review; a keep is remembered (it may only be hidden).
+    expect(useDecisionsStore.getState().marked.size).toBe(0);
+    expect(useDecisionsStore.getState().kept.has('gone')).toBe(true);
+    useDecisionsStore.getState().resetKept();
+  });
+
+  it('can retry when reading the library fails', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    media.getPhotos.mockRejectedValue(new Error('no database'));
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'error' });
+
+    media.getPhotos.mockResolvedValue({ items: library, nextCursor: null });
+    resumeScan();
+    await settle();
+    expect(scannedIds()).toEqual(['a']);
+    expect(status().phase).toBe('done');
+  });
+
+  it('says in the notification when a batch is ready', async () => {
+    jest.replaceProperty(clutterConfig, 'batch', { firstSize: 1, size: 2 });
+    let now = 1_800_000_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => (now += 5_000));
+    service.updateProgress.mockClear();
+    setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    const updates = service.updateProgress.mock.calls.map(([p]) => p);
+    expect(updates[0]).toMatchObject({ title: 'Finding clutter', done: 1 });
+    expect(updates[1]).toMatchObject({
+      title: '2 photos ready to swipe',
+      done: 2,
+      total: 2,
+    });
   });
 
   it('does not scan again what was already scanned', async () => {
@@ -201,6 +281,50 @@ describe('scan engine', () => {
     expect(status().phase).toBe('done');
   });
 
+  it('stays done, whatever would pause it, when nothing is left', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    const low = { batteryLevel: 10, charging: false, powerSave: true };
+    powerListener()(low);
+    await settle();
+    expect(status()).toMatchObject({ phase: 'done', pauseReason: null });
+
+    // Also after a relaunch, where the library is not loaded yet.
+    resetScanEngineForTests();
+    startScanEngine();
+    await settle();
+    powerListener()(low);
+    configureScan({ paths: null, canRead: true });
+    await settle();
+    expect(status().phase).toBe('done');
+    expect(scannedIds()).toEqual(['a']);
+  });
+
+  it('remembers scanned photos that are hidden for a while', async () => {
+    const all = [photo('a', MARCH), photo('b', FEB), photo('clutter', FEB)];
+    analyze.mockImplementation(async (p: Photo) =>
+      p.id === 'clutter' ? RESULT : NOT_CLUTTER,
+    );
+    setLibrary(all);
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    analyze.mockClear();
+
+    usePhotoAccessStore.setState({ access: 'limited' });
+    setLibrary([all[0]!]);
+    libraryChanged();
+    await settle();
+    usePhotoAccessStore.setState({ access: 'granted' });
+    setLibrary(all);
+    libraryChanged();
+    await settle();
+    // Its card would have had no photo to show, so only that one is gone.
+    expect(scannedIds()).toEqual(['clutter']);
+  });
+
   it('pauses on low battery and resumes when charging', async () => {
     setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
     service.getPowerState.mockResolvedValueOnce({
@@ -212,7 +336,10 @@ describe('scan engine', () => {
     configureScan({ paths: PATHS, canRead: true });
     await settle();
     // The first photo may have started before the power state arrived.
-    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'battery' });
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
     const before = analyze.mock.calls.length;
     expect(before).toBeLessThan(2);
 
@@ -226,7 +353,96 @@ describe('scan engine', () => {
     expect(new Set(scannedIds())).toEqual(new Set(['a', 'b']));
   });
 
-  it('pauses on Battery Saver', async () => {
+  it('scans while plugged in, even with power saving on', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    await settle();
+    powerListener()({ batteryLevel: 68, charging: true, powerSave: true });
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(status().phase).toBe('done');
+    expect(scannedIds()).toEqual(['a']);
+  });
+
+  it('"Scan anyway" overrides power saving, but a low battery asks again', async () => {
+    setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+    let finishFirst: (value: Classification) => void = () => undefined;
+    analyze.mockImplementationOnce(
+      () => new Promise(resolve => (finishFirst = resolve)),
+    );
+    startScanEngine();
+    await settle();
+    powerListener()({ batteryLevel: 50, charging: false, powerSave: true });
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(analyze).not.toHaveBeenCalled();
+
+    resumeScan();
+    await settle();
+    // A level change with the same reason keeps the override.
+    powerListener()({ batteryLevel: 49, charging: false, powerSave: true });
+    await settle();
+    expect(status().phase).toBe('scanning');
+
+    powerListener()({ batteryLevel: 15, charging: false, powerSave: true });
+    finishFirst(RESULT);
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
+    expect(scannedIds()).toHaveLength(1);
+
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done');
+  });
+
+  it('forgets "Scan anyway" once the phone was plugged in', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    await settle();
+    const saving = { batteryLevel: 50, charging: false, powerSave: true };
+    powerListener()(saving);
+    configureScan({ paths: PATHS, canRead: true });
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done');
+    powerListener()({ ...saving, charging: true });
+    powerListener()(saving);
+    setLibrary([photo('a', MARCH), photo('b', MARCH)]);
+    libraryChanged();
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'power-saving',
+    });
+  });
+
+  it('Resume after a manual pause does not override a low battery', async () => {
+    setLibrary([photo('a', MARCH)]);
+    startScanEngine();
+    await settle();
+    pauseScan();
+    configureScan({ paths: PATHS, canRead: true });
+    powerListener()({ batteryLevel: 10, charging: false, powerSave: false });
+    await settle();
+    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'user' });
+
+    resumeScan();
+    await settle();
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'low-battery',
+    });
+    expect(analyze).not.toHaveBeenCalled();
+
+    resumeScan();
+    await settle();
+    expect(status().phase).toBe('done');
+  });
+
+  it('pauses on power saving when unplugged', async () => {
     setLibrary([photo('a', MARCH)]);
     startScanEngine();
     await settle();
@@ -237,7 +453,10 @@ describe('scan engine', () => {
     });
     configureScan({ paths: PATHS, canRead: true });
     await settle();
-    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'battery' });
+    expect(status()).toMatchObject({
+      phase: 'paused',
+      pauseReason: 'power-saving',
+    });
     expect(analyze).not.toHaveBeenCalled();
   });
 
@@ -305,6 +524,56 @@ describe('scan engine', () => {
     expect(status().phase).toBe('done');
   });
 
+  it('finishes when many bad photos are retried at the end', async () => {
+    const count = MAX_CONSECUTIVE_FAILURES + 1;
+    // Never two bad ones in a row, until only their retries are left.
+    setLibrary(
+      Array.from({ length: count }, (_, i) => [
+        photo(`bad${i}`, MARCH - 2 * i),
+        photo(`good${i}`, MARCH - 2 * i - 1),
+      ]).flat(),
+    );
+    analyze.mockImplementation(async (p: Photo) => {
+      if (p.id.startsWith('bad')) {
+        throw new AppError('CLASSIFY_FAILED');
+      }
+      return RESULT;
+    });
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    await settle();
+    expect(status()).toMatchObject({ phase: 'done', pauseReason: null });
+    expect(analyze).toHaveBeenCalledTimes(count * MAX_ATTEMPTS + count);
+  });
+
+  it('scans new photos after an error that no longer matters', async () => {
+    setLibrary(
+      Array.from({ length: MAX_CONSECUTIVE_FAILURES }, (_, i) =>
+        photo(String(i), MARCH - i),
+      ),
+    );
+    analyze.mockRejectedValue(new AppError('CLASSIFY_FAILED'));
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'error' });
+
+    // The photos behind it are deleted: nothing is left to scan.
+    setLibrary([]);
+    libraryChanged();
+    await settle();
+    expect(status()).toMatchObject({ phase: 'done', error: null });
+
+    analyze.mockClear();
+    analyze.mockResolvedValue(RESULT);
+    setLibrary([photo('new', MARCH)]);
+    libraryChanged();
+    await settle();
+    expect(scannedIds()).toEqual(['new']);
+    expect(status().phase).toBe('done');
+  });
+
   it('pauses when minimized without the service', async () => {
     setLibrary([photo('a', MARCH)]);
     service.startService.mockResolvedValueOnce(false); // Android refused
@@ -344,25 +613,138 @@ describe('scan engine', () => {
       (p as Photo).id,
       options.prepared?.photoId ?? null,
     ]);
-    // a: nothing ready yet; b: prefetched during a; c: another month.
+    // a: nothing ready yet; then each one during the photo before it.
     expect(prepared).toEqual([
       ['a', null],
       ['b', 'b'],
-      ['c', null],
+      ['c', 'c'],
     ]);
   });
 
-  it('only reads the range of a month', async () => {
-    setLibrary([photo('a', MARCH)]);
-    startScanEngine();
-    configureScan({ paths: PATHS, canRead: true });
-    await settle();
-    const { startMs, endMs } = monthRange('2026-03');
-    expect(media.getPhotosInRange).toHaveBeenCalledWith(
-      startMs,
-      endMs,
-      expect.any(Number),
-      null,
+  describe('when the app dies while scanning', () => {
+    /** Starts scanning a photo, then "kills" the app in the middle of it. */
+    async function dieOnce() {
+      analyze.mockImplementationOnce(() => new Promise(() => undefined));
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      const inFlight = storage.getString('scan.inFlight');
+      resetScanEngineForTests();
+      expect(inFlight).toBeDefined();
+    }
+
+    it('pauses after several times in a row, until asked to retry', async () => {
+      setLibrary([
+        photo('a', MARCH),
+        photo('b', MARCH - 1),
+        photo('c', MARCH - 2),
+      ]);
+      for (let i = 0; i < clutterConfig.scan.maxCrashesInARow; i++) {
+        await dieOnce();
+      }
+      analyze.mockClear();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'error' });
+      expect(status().error).not.toBeNull();
+      expect(analyze).not.toHaveBeenCalled();
+
+      // Launching again without scanning isn't another death, nor a pardon.
+      resetScanEngineForTests();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status().pauseReason).toBe('error');
+
+      resumeScan();
+      await settle();
+      expect(status().phase).toBe('done');
+      // The photo it died on each time is given up on; the rest is scanned.
+      expect(scannedIds()).toEqual(['b', 'c']);
+      expect(storage.getString('scan.inFlight')).toBeUndefined();
+    });
+
+    it('carries on after a single time', async () => {
+      setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+      await dieOnce();
+      analyze.mockClear();
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+      expect(status().phase).toBe('done');
+      expect(scannedIds()).toEqual(['a', 'b']);
+    });
+  });
+
+  describe('far enough ahead', () => {
+    const { pauseWithReady, resumeWithReady } = clutterConfig.onBattery;
+    const BATTERY = { batteryLevel: 80, charging: false, powerSave: false };
+    const EXTRA = 5;
+    const shots = Array.from({ length: pauseWithReady + EXTRA }, (_, i) =>
+      photo(`s${i}`, MARCH - i, `Screenshot_${i}.png`),
     );
+    /** Long enough for hundreds of photos. */
+    const settleAll = async () => {
+      for (let i = 0; i < 30; i++) {
+        await settle();
+      }
+    };
+    const swipe = (count: number) =>
+      shots
+        .filter(p => !useDecisionsStore.getState().kept.has(p.id))
+        .slice(0, count)
+        .forEach(p => useDecisionsStore.getState().decide(p, 'keep'));
+
+    beforeEach(async () => {
+      useDecisionsStore.setState({ kept: new Set(), marked: new Map() });
+      setLibrary(shots);
+      startScanEngine();
+      await settle();
+      powerListener()(BATTERY);
+      configureScan({ paths: PATHS, canRead: true });
+      await settleAll();
+    });
+    afterEach(() =>
+      useDecisionsStore.setState({ kept: new Set(), marked: new Map() }),
+    );
+
+    it('pauses on battery, and goes on after enough swipes', async () => {
+      expect(status()).toMatchObject({
+        phase: 'paused',
+        pauseReason: 'enough-ready',
+      });
+      expect(scannedIds()).toHaveLength(pauseWithReady);
+      expect(service.stopService).toHaveBeenCalled();
+      expect(releaseHold).toHaveBeenCalled();
+
+      swipe(pauseWithReady - resumeWithReady - 1);
+      await settle();
+      expect(status().pauseReason).toBe('enough-ready');
+      swipe(1);
+      await settleAll();
+      expect(status().phase).toBe('done');
+      expect(scannedIds()).toHaveLength(shots.length);
+    });
+
+    it('checks everything once plugged in', async () => {
+      powerListener()({ ...BATTERY, charging: true });
+      await settleAll();
+      expect(status().phase).toBe('done');
+    });
+
+    it('"Scan anyway" goes on, but a low battery still asks', async () => {
+      analyze.mockImplementationOnce(async () => {
+        powerListener()({ ...BATTERY, batteryLevel: 10 });
+        return RESULT;
+      });
+      resumeScan();
+      await settleAll();
+      expect(status().pauseReason).toBe('low-battery');
+      expect(scannedIds()).toHaveLength(pauseWithReady + 1);
+      resumeScan();
+      await settleAll();
+      expect(status().phase).toBe('done');
+    });
   });
 });

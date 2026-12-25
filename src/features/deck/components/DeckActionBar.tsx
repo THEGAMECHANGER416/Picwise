@@ -2,51 +2,56 @@ import React, { memo } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, {
   interpolate,
-  type SharedValue,
   useAnimatedStyle,
 } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { Icon } from '@/components';
-import { Check, type LucideIcon, Undo2, X } from '@/components/icons';
+import { type LucideIcon, Undo2 } from '@/components/icons';
 import { usePressScale } from '@/components/ui/usePressScale';
 import { withAlpha } from '@/lib/color';
 import type { ColorTokens } from '@/theme';
 
-import { clamp, type SwipeValues } from '../swipeMotion';
+import { type SwipeSides, TONE_COLORS } from '../cards/swipeSides';
+import {
+  clamp,
+  type SwipeDirection,
+  type SwipeTone,
+  type SwipeValues,
+} from '../swipeMotion';
 
 export interface DeckActionBarProps {
   values: SwipeValues;
+  /** What the top card's sides do. */
+  sides: SwipeSides;
   canUndo: boolean;
   disabled: boolean;
-  onDelete: () => void;
-  onKeep: () => void;
+  onSwipe: (direction: SwipeDirection) => void;
   onUndo: () => void;
 }
 
 /**
- * Delete · Undo · Keep. The button on the side the card is heading to grows
+ * Left · Undo · Right (Delete and Keep on a photo). The button on the side the card is heading to grows
  * and glows with the drag, so the buttons read as the same gesture.
  */
 export const DeckActionBar = memo(function DeckActionBarView({
   values,
+  sides,
   canUndo,
   disabled,
-  onDelete,
-  onKeep,
+  onSwipe,
   onUndo,
 }: DeckActionBarProps) {
   return (
     <View style={styles.bar}>
       <RoundButton
-        icon={X}
-        tone="delete"
-        label="Delete"
+        icon={sides.left.icon}
+        tone={sides.left.tone}
+        label={sides.left.label}
         size="lg"
-        glow={values.glow}
-        sign={-1}
+        swipe={{ direction: 'left', values }}
         disabled={disabled}
-        onPress={onDelete}
+        onPress={() => onSwipe('left')}
       />
       <RoundButton
         icon={Undo2}
@@ -57,24 +62,24 @@ export const DeckActionBar = memo(function DeckActionBarView({
         onPress={onUndo}
       />
       <RoundButton
-        icon={Check}
-        tone="keep"
-        label="Keep"
+        icon={sides.right.icon}
+        tone={sides.right.tone}
+        label={sides.right.label}
         size="lg"
-        glow={values.glow}
-        sign={1}
+        swipe={{ direction: 'right', values }}
         disabled={disabled}
-        onPress={onKeep}
+        onPress={() => onSwipe('right')}
       />
     </View>
   );
 });
 
-type Tone = 'delete' | 'keep' | 'neutral';
+type Tone = SwipeTone | 'neutral';
 
 const ICON_COLOR: Record<Tone, keyof ColorTokens> = {
-  delete: 'dangerText',
-  keep: 'success',
+  danger: TONE_COLORS.danger.text,
+  success: TONE_COLORS.success.text,
+  brand: TONE_COLORS.brand.text,
   neutral: 'textSecondary',
 };
 
@@ -83,8 +88,7 @@ function RoundButton({
   tone,
   label,
   size,
-  glow,
-  sign = 1,
+  swipe,
   disabled,
   onPress,
 }: {
@@ -92,16 +96,22 @@ function RoundButton({
   tone: Tone;
   label: string;
   size: 'lg' | 'sm';
-  glow?: SharedValue<number>;
-  sign?: 1 | -1;
+  /** The side whose drag makes it grow and glow. */
+  swipe?: { direction: SwipeDirection; values: SwipeValues };
   disabled: boolean;
   onPress: () => void;
 }) {
   const styled = styles.useVariants({ tone, size });
   const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.88);
 
+  const glow = swipe?.values.glow;
+  const tones = swipe?.values.tones;
+  const direction = swipe?.direction ?? 'left';
+  const sign = direction === 'left' ? -1 : 1;
   const glowStyle = useAnimatedStyle(() => {
-    const t = glow ? clamp(glow.value * sign, 0, 1) : 0;
+    // The last card's glow may still fade when this side has a new colour.
+    const mine = tones?.value[direction] === tone;
+    const t = glow && mine ? clamp(glow.value * sign, 0, 1) : 0;
     return {
       opacity: t,
       transform: [{ scale: interpolate(t, [0, 1], [0.9, 1.12]) }],
@@ -149,7 +159,6 @@ const styles = StyleSheet.create(theme => ({
     alignItems: 'center',
     justifyContent: 'center',
     gap: theme.spacing.xxl,
-    paddingVertical: theme.spacing.lg,
   },
   button: {
     alignItems: 'center',
@@ -165,8 +174,9 @@ const styles = StyleSheet.create(theme => ({
         sm: { width: 48, height: 48 },
       },
       tone: {
-        delete: {},
-        keep: {},
+        danger: {},
+        success: {},
+        brand: {},
         neutral: {},
       },
     },
@@ -175,13 +185,17 @@ const styles = StyleSheet.create(theme => ({
     position: 'absolute',
     variants: {
       tone: {
-        delete: {
+        danger: {
           borderColor: theme.colors.danger,
           boxShadow: `0px 0px 24px 4px ${withAlpha(theme.colors.danger, 0.6)}`,
         },
-        keep: {
+        success: {
           borderColor: theme.colors.success,
           boxShadow: `0px 0px 24px 4px ${withAlpha(theme.colors.success, 0.6)}`,
+        },
+        brand: {
+          borderColor: theme.colors.primary,
+          boxShadow: `0px 0px 24px 4px ${withAlpha(theme.colors.primary, 0.6)}`,
         },
         neutral: {},
       },

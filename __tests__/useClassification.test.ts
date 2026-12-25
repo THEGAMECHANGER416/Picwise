@@ -52,6 +52,7 @@ const RESULT: classifier.Classification = {
   quality: null,
   clutter: {
     probability: 0.8,
+    isClutter: 0.8 >= 0.5,
     reasons: ['Website screenshot'],
   },
   inputTokens: 300,

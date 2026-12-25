@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 
 import { ListGroup, ListRow, toast } from '@/components';
 import { BatteryLow, RotateCcw, WandSparkles } from '@/components/icons';
+import { clutterConfig } from '@/config/clutterConfig';
 import { useDecisionsStore } from '@/features/scan/decisionsStore';
 import { formatCount } from '@/lib/format';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -18,14 +19,14 @@ export function ScanSection() {
   const resetKept = () =>
     Alert.alert(
       'Show kept photos again?',
-      'Photos you swiped right come back to their months if they still look like clutter.',
+      'Photos you swiped right come back in a later batch if they still look like clutter.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Show again',
           onPress: () => {
             useDecisionsStore.getState().resetKept();
-            toast.show('Kept photos are back in their months');
+            toast.show('Kept photos will show up again');
           },
         },
       ],
@@ -34,7 +35,7 @@ export function ScanSection() {
   return (
     <ListGroup
       title="Clutter scan"
-      footer="Scanning in the background shows a notification while it works. It stops by itself when every month is done."
+      footer={`Scanning in the background shows a notification while it works. On battery it pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe; while charging it checks every photo.`}
     >
       <ListRow
         icon={WandSparkles}
@@ -45,7 +46,7 @@ export function ScanSection() {
       <ListRow
         icon={BatteryLow}
         title="Pause on low battery"
-        subtitle="With Battery Saver on, or under 15% and unplugged"
+        subtitle={`When unplugged, at ${clutterConfig.scan.lowBatteryPercent}% or less or with power saving on`}
         toggle={{ value: pauseOnLowBattery, onChange: setPauseOnLowBattery }}
       />
       <ListRow

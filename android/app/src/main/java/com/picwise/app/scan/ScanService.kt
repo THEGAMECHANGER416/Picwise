@@ -8,8 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -18,13 +18,12 @@ import com.picwise.app.R
 
 /**
  * Foreground service shown while Picwise scans photos for clutter. It does no
- * work itself: the scan runs in JS (the AI model is driven from there). Its
- * only job is to keep the process at foreground priority, with an honest
- * ongoing notification, so Android doesn't freeze or kill it while the app is
- * minimized.
+ * work itself: the scan runs in JS (the AI model is driven from there). It
+ * keeps the process at foreground priority, with an honest ongoing
+ * notification, so Android doesn't freeze or kill it while the app is
+ * minimized, and the CPU awake, so the scan goes on with the screen off.
  *
- * - Type: mediaProcessing on Android 15+ (on-device media work), dataSync
- *   before that. Both have a daily time limit on Android 15+: [onTimeout]
+ * - Type: dataSync. It has a daily time limit on Android 15+: [onTimeout]
  *   stops the service and tells JS.
  * - START_NOT_STICKY: never restarted after the process dies. The scan's
  *   progress is persisted in JS and resumes on the next launch.
@@ -41,6 +40,9 @@ class ScanService : Service() {
 
     fun onStopped(reason: String)
   }
+
+  /** Held while the service runs, at most WAKE_LOCK_MAX_MS. */
+  private var wakeLock: PowerManager.WakeLock? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,29 +63,35 @@ class ScanService : Service() {
     // ACTION_START, and a plain update: (re)post the notification. Must
     // reach startForeground on every start, or Android crashes the app.
     val notification = buildNotification(this, progress)
-    val started =
-        startForegroundAs(notification, serviceType()) ||
-            // e.g. the daily limit of one type is used up: try the other.
-            (serviceType() != FALLBACK_TYPE && startForegroundAs(notification, FALLBACK_TYPE))
-    if (started) {
-      if (!running) Log.i(TAG, "Started")
+    if (startForeground(notification)) {
+      if (!running) {
+        Log.i(TAG, "Started")
+        acquireWakeLock()
+      }
       running = true
     } else {
       // The scan simply won't survive being minimized.
       running = false
+      releaseWakeLock()
       stopSelf()
       events?.onStopped("start-refused")
     }
     return START_NOT_STICKY
   }
 
-  private fun startForegroundAs(notification: Notification, type: Int): Boolean =
+  private fun startForeground(notification: Notification): Boolean =
       try {
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
         true
       } catch (e: Exception) {
-        // ForegroundServiceStartNotAllowedException and friends.
-        Log.w(TAG, "startForeground refused (type $type)", e)
+        // ForegroundServiceStartNotAllowedException and friends, e.g. when the
+        // daily limit is used up.
+        Log.w(TAG, "startForeground refused", e)
         false
       }
 
@@ -96,11 +104,29 @@ class ScanService : Service() {
 
   override fun onDestroy() {
     running = false
+    releaseWakeLock()
     super.onDestroy()
+  }
+
+  private fun acquireWakeLock() {
+    if (wakeLock?.isHeld == true) return
+    wakeLock =
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Picwise:scan")
+            .apply {
+              setReferenceCounted(false)
+              acquire(WAKE_LOCK_MAX_MS)
+            }
+  }
+
+  private fun releaseWakeLock() {
+    wakeLock?.let { if (it.isHeld) it.release() }
+    wakeLock = null
   }
 
   private fun stopSelfNow() {
     running = false
+    releaseWakeLock()
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
   }
@@ -128,11 +154,12 @@ class ScanService : Service() {
       private set
     @Volatile var progress = Progress("Finding clutter", "", 0, 0)
 
-    private const val FALLBACK_TYPE = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-
-    fun serviceType(): Int =
-        if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-        else FALLBACK_TYPE
+    /**
+     * Longest the CPU is kept awake per run. Google Play marks down apps that
+     * hold wake locks for hours a day; after this, a scan with the screen off
+     * goes on only while something else keeps the phone awake.
+     */
+    private const val WAKE_LOCK_MAX_MS = 60 * 60 * 1000L
 
     fun ensureChannel(context: Context) {
       val manager = context.getSystemService(NotificationManager::class.java)

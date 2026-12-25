@@ -205,8 +205,9 @@ class ScanServiceModule(context: ReactApplicationContext) : NativeScanServiceSpe
     val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
     val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
     val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
-    val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    // Plugged in, not EXTRA_STATUS: battery protection stops charging at 80%
+    // or so (NOT_CHARGING), yet the phone still runs on external power.
+    val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     val power = reactApplicationContext.getSystemService(PowerManager::class.java)
     val powerSave = power?.isPowerSaveMode == true
     return PowerSnapshot(percent, charging, powerSave)

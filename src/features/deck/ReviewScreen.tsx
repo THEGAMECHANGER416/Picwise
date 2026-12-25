@@ -1,18 +1,10 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, useWindowDimensions, View } from 'react-native';
-import { FlashList, type ListRenderItem } from '@shopify/flash-list';
+import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import type { RootStackScreenProps } from '@/app/navigation/types';
-import {
-  Button,
-  CachedImage,
-  EmptyState,
-  Icon,
-  Screen,
-  ScreenHeader,
-  toast,
-} from '@/components';
+import { useTransitionDone } from '@/app/navigation/useTransitionDone';
+import { Button, EmptyState, Screen, ScreenHeader, toast } from '@/components';
 import { CircleCheck, Trash2, Undo2 } from '@/components/icons';
 import type { RemoveMode } from '@/features/gallery/api/mediaLibrary';
 import { filterExistingPhotos } from '@/features/gallery/api/mediaLibrary';
@@ -26,21 +18,14 @@ import {
   useDecisionsStore,
 } from '@/features/scan/decisionsStore';
 import { forgetPhotos } from '@/features/scan/forgetPhotos';
-import { formatMonth } from '@/features/scan/months';
 import { formatBytes, formatCount } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import { logger } from '@/lib/logger';
 
 import { FreedCelebration } from './components/FreedCelebration';
+import { ReviewGrid } from './components/ReviewGrid';
 
 type Props = RootStackScreenProps<'Review'>;
-
-const GAP = 3;
-const keyExtractor = (entry: MarkedPhoto) => entry.photo.id;
-
-function columnsFor(width: number): number {
-  return width >= 600 ? 5 : 3;
-}
 
 /**
  * Everything swiped left, in one place. Tap a photo to keep it after all;
@@ -57,11 +42,7 @@ export function ReviewScreen({ navigation }: Props) {
     [marked],
   );
 
-  const { width } = useWindowDimensions();
-  const columns = columnsFor(width);
-  const tile = width / columns;
-  const tileStyle = useMemo(() => ({ width: tile, height: tile }), [tile]);
-
+  const transitionDone = useTransitionDone();
   const [sheetVisible, setSheetVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [freed, setFreed] = useState<{
@@ -73,22 +54,21 @@ export function ReviewScreen({ navigation }: Props) {
 
   const unmark = useCallback((entry: MarkedPhoto) => {
     haptics.selection();
-    useDecisionsStore.getState().unmark(entry.photo.id);
-    toast.show('Kept · back in its month');
+    useDecisionsStore.getState().undecide([entry.photo.id]);
+    toast.show('Taken off the list');
   }, []);
 
   const keepAll = useCallback(() => {
     Alert.alert(
       'Keep all of these?',
-      'They go back to their months, so you can swipe them again.',
+      'They come back in a later batch, so you can swipe them again.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Keep all',
           onPress: () => {
-            const { unmark: unmarkOne, marked: current } =
-              useDecisionsStore.getState();
-            [...current.keys()].forEach(unmarkOne);
+            const { undecide, marked: current } = useDecisionsStore.getState();
+            undecide(current.keys());
           },
         },
       ],
@@ -123,26 +103,21 @@ export function ReviewScreen({ navigation }: Props) {
       if (photos.length === 0) {
         return;
       }
-      const outcome = await removeWithConfirmation(photos, mode);
+      const { outcome, count, bytes } = await removeWithConfirmation(
+        photos,
+        mode,
+      );
       if (outcome !== 'removed') {
         return; // cancelled: everything stays marked
       }
-      const bytes = photos.reduce((sum, p) => sum + p.sizeBytes, 0);
-      setFreed({ count: photos.length, bytes, mode });
+      setFreed({ count, bytes, mode });
       // Spoken for screen readers; the celebration is visual.
-      toast.show(removedMessage(photos.length, bytes, mode));
+      toast.show(removedMessage(count, bytes, mode));
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   }, []);
-
-  const renderItem = useCallback<ListRenderItem<MarkedPhoto>>(
-    ({ item }) => (
-      <ReviewTile entry={item} sizeStyle={tileStyle} onPress={unmark} />
-    ),
-    [tileStyle, unmark],
-  );
 
   if (freed !== null) {
     return (
@@ -194,13 +169,10 @@ export function ReviewScreen({ navigation }: Props) {
         />
       ) : (
         <>
-          <FlashList
-            data={marked}
-            renderItem={renderItem}
-            keyExtractor={keyExtractor}
-            numColumns={columns}
-            contentContainerStyle={styles.grid}
-            showsVerticalScrollIndicator={false}
+          <ReviewGrid
+            marked={marked}
+            ready={transitionDone}
+            onPressPhoto={unmark}
           />
           <View style={styles.footer}>
             <Button
@@ -231,54 +203,10 @@ export function ReviewScreen({ navigation }: Props) {
   );
 }
 
-const ReviewTile = React.memo(function ReviewTileView({
-  entry,
-  sizeStyle,
-  onPress,
-}: {
-  entry: MarkedPhoto;
-  sizeStyle: { width: number; height: number };
-  onPress: (entry: MarkedPhoto) => void;
-}) {
-  return (
-    <Pressable
-      onPress={() => onPress(entry)}
-      accessibilityRole="button"
-      accessibilityLabel={`Photo from ${formatMonth(entry.month)}. Keep it`}
-      style={({ pressed }) => [
-        styles.tile,
-        sizeStyle,
-        pressed && styles.pressed,
-      ]}
-    >
-      <CachedImage
-        source={{ uri: entry.photo.uri }}
-        style={styles.image}
-        resizeMode={CachedImage.resizeMode.cover}
-      />
-      <View style={styles.badge}>
-        <Icon icon={Trash2} size={12} color="onDanger" strokeWidth={2.5} />
-      </View>
-    </Pressable>
-  );
-});
-
 const styles = StyleSheet.create((theme, rt) => ({
-  header: { paddingHorizontal: theme.spacing.lg },
-  grid: { paddingBottom: theme.spacing.lg },
-  tile: { padding: GAP / 2 },
-  pressed: { opacity: 0.6 },
-  image: { flex: 1, backgroundColor: theme.colors.skeleton },
-  badge: {
-    position: 'absolute',
-    top: theme.spacing.xs + GAP / 2,
-    right: theme.spacing.xs + GAP / 2,
-    width: 22,
-    height: 22,
-    borderRadius: theme.radii.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.danger,
+  header: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingBottom: theme.spacing.lg,
   },
   footer: {
     paddingHorizontal: theme.spacing.lg,

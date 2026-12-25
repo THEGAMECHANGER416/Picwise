@@ -1,7 +1,6 @@
 import { AppError, type AppErrorCode } from '@/lib/errors';
 import NativeMediaLibrary, {
   type NativeLibraryStats,
-  type NativeMonthSummary,
   type NativePhoto,
   type NativePhotoPage,
 } from '@/native/specs/NativeMediaLibrary';
@@ -13,13 +12,18 @@ import NativeMediaLibrary, {
 export type Photo = NativePhoto;
 export type PhotoPage = NativePhotoPage;
 export type LibraryStats = NativeLibraryStats;
-export type MonthSummary = NativeMonthSummary;
 
 /** 'trash': restorable for 30 days (Android 11+). 'permanent': gone for good. */
 export type RemoveMode = 'trash' | 'permanent';
 
 /** Largest page the native module returns (it clamps larger requests). */
 export const MAX_PAGE_SIZE = 500;
+
+/**
+ * Android refuses to trash or delete more photos than this in one request
+ * (apps targeting Android 16+).
+ */
+export const MAX_REMOVE = 2_000;
 
 /** Native rejection codes (MediaLibraryModule.kt) → app error codes. */
 const NATIVE_CODES: Partial<Record<string, AppErrorCode>> = {
@@ -57,34 +61,6 @@ export async function fetchLibraryStats(): Promise<LibraryStats> {
   }
 }
 
-/** Every month that has photos, newest first. */
-export async function fetchMonthSummaries(): Promise<MonthSummary[]> {
-  try {
-    return await NativeMediaLibrary.getMonthSummaries();
-  } catch (error) {
-    throw fromNativeError(error, 'MEDIA_QUERY_FAILED');
-  }
-}
-
-/** One page of the photos taken in [startMs, endMs). */
-export async function fetchPhotosInRange(
-  startMs: number,
-  endMs: number,
-  limit: number,
-  cursor: string | null,
-): Promise<PhotoPage> {
-  try {
-    return await NativeMediaLibrary.getPhotosInRange(
-      startMs,
-      endMs,
-      limit,
-      cursor,
-    );
-  } catch (error) {
-    throw fromNativeError(error, 'MEDIA_QUERY_FAILED');
-  }
-}
-
 /** Which of `ids` still exist (deleted elsewhere = missing). */
 export async function filterExistingPhotos(
   ids: readonly string[],
@@ -102,6 +78,7 @@ export async function filterExistingPhotos(
 /**
  * Asks Android to trash/delete photos via its system confirmation dialog.
  * Resolves `true` when the user confirmed, `false` when they cancelled.
+ * At most MAX_REMOVE photos.
  */
 export async function removePhotos(
   ids: readonly string[],

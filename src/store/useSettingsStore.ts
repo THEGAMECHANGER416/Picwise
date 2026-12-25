@@ -74,7 +74,7 @@ interface SettingsState {
   classifierImageSize: ClassifierImageSize;
   /** Keep scanning while the app is minimized (foreground service). */
   scanInBackground: boolean;
-  /** Pause the scan on Battery Saver or a low, unplugged battery. */
+  /** Pause the scan while unplugged with power saving on or a low battery. */
   pauseOnLowBattery: boolean;
   setThemePreference: (preference: ThemePreference) => void;
   /** Dev tooling: compare CPU and GPU speed. */

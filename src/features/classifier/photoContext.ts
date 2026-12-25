@@ -31,6 +31,7 @@ export interface PhotoContext {
   hints: PhotoHints;
   /** Days since the photo was taken (0 when the date is in the future). */
   ageDays: number;
+  sizeBytes: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -108,7 +109,7 @@ function isoDate(epochMs: number): string {
 }
 
 export function buildPhotoContext(
-  photo: Pick<Photo, 'name' | 'bucket' | 'takenAt'>,
+  photo: Pick<Photo, 'name' | 'bucket' | 'takenAt' | 'sizeBytes'>,
   now: number,
 ): PhotoContext {
   const name = photo.name ?? '';
@@ -128,5 +129,6 @@ export function buildPhotoContext(
     },
     hints: readHints(name, album),
     ageDays,
+    sizeBytes: photo.sizeBytes,
   };
 }

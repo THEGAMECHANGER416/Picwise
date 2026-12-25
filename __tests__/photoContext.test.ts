@@ -14,6 +14,7 @@ describe('photo context', () => {
         name: 'PXL_20240312_181502.jpg',
         bucket: 'Camera',
         takenAt: new Date(2024, 2, 12, 18).getTime(),
+        sizeBytes: 1000,
       },
       NOW,
     );
@@ -33,15 +34,19 @@ describe('photo context', () => {
 
   it('handles today, future and unknown dates', () => {
     expect(
-      buildPhotoContext({ name: 'a.jpg', bucket: '', takenAt: NOW }, NOW).state
-        .age,
+      buildPhotoContext(
+        { name: 'a.jpg', bucket: '', takenAt: NOW, sizeBytes: 1000 },
+        NOW,
+      ).state.age,
     ).toBe('taken today');
     expect(
-      buildPhotoContext({ name: 'a.jpg', bucket: '', takenAt: NOW + DAY }, NOW)
-        .ageDays,
+      buildPhotoContext(
+        { name: 'a.jpg', bucket: '', takenAt: NOW + DAY, sizeBytes: 1000 },
+        NOW,
+      ).ageDays,
     ).toBe(0);
     const unknown = buildPhotoContext(
-      { name: 'a.jpg', bucket: '', takenAt: 0 },
+      { name: 'a.jpg', bucket: '', takenAt: 0, sizeBytes: 1000 },
       NOW,
     );
     expect(unknown.state.taken).toBe('unknown');

@@ -1,20 +1,10 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { create } from 'zustand';
 
-import {
-  analyzePhoto,
-  discardPrepared,
-  type PreparedPhoto,
-  preparePhoto,
-} from '@/features/classifier/analyzePhoto';
-import { holdClassifier } from '@/features/classifier/classifier';
+import { clutterConfig } from '@/config/clutterConfig';
+import { analyzePhoto } from '@/features/classifier/analyzePhoto';
 import type { ModelPaths } from '@/features/classifier/modelManifest';
 import {
-  fetchMonthSummaries,
-  fetchPhotosInRange,
-  filterExistingPhotos,
-  MAX_PAGE_SIZE,
-  type MonthSummary,
   type Photo,
   subscribeToLibraryChanges,
 } from '@/features/gallery/api/mediaLibrary';
@@ -22,56 +12,48 @@ import {
   canReadPhotos,
   usePhotoAccessStore,
 } from '@/features/permissions/usePhotoAccess';
-import { type AppError, toAppError } from '@/lib/errors';
+import { AppError, toAppError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import {
   type ClassifierBackend,
   useSettingsStore,
 } from '@/store/useSettingsStore';
 
-import {
-  getPowerState,
-  type PowerState,
-  requestScanNotificationsOnce,
-  type ScanProgress,
-  startKeepAlive,
-  startScanService,
-  stopKeepAlive,
-  stopScanService,
-  subscribeToScanService,
-  updateScanService,
-} from './api/scanService';
+import { getPowerState, subscribeToScanService } from './api/scanService';
+import { createCrashGuard } from './crashGuard';
 import { useDecisionsStore } from './decisionsStore';
-import { forgetPhotos } from './forgetPhotos';
+import { pendingFinds } from './finds';
 import { whenInteractionIdle } from './interactionGate';
-import { formatMonth, type MonthKey, monthRange } from './months';
-import { orderMonths, orderPhotos } from './scanQueue';
+import { createLibraryIndex, type LibraryTotals } from './libraryIndex';
+import { type AheadPauseReason, createAheadGuard } from './scanAhead';
+import { createPowerGuard, type PowerPauseReason } from './scanPower';
+import { createPrefetcher } from './scanPrefetch';
+import { describeScan } from './scanProgress';
+import { toAnalyzedRecord } from './scanRecord';
 import {
-  isClutter,
-  isSettled,
-  scoreRecord,
-  toAnalyzedRecord,
-} from './scanRecord';
-import { useScanResultsStore } from './scanResultsStore';
+  flushScanResults,
+  recordOf,
+  useScanResultsStore,
+} from './scanResultsStore';
+import { createScanSession } from './scanSession';
 
 /**
  * The background clutter scan: one serial loop that analyzes one photo at a
- * time, month by month (newest first, the month on screen first), and stores
- * every answer (scanResultsStore). The deck reads those results as they come.
+ * time, the one with the most space to win first (libraryIndex, scanQueue),
+ * and stores every answer (scanResultsStore). The deck reads those as they
+ * come (finds).
  *
- * Inference runs natively on the CPU, off the cores the UI uses
- * (SCAN_BACKEND, inferenceCores), and
- * never starts a step while the user is touching a card (interactionGate),
- * so swiping stays smooth while it works.
+ * Inference runs natively on the CPU (SCAN_BACKEND), off the cores the UI
+ * uses (inferenceCores), and never starts a step while the user is touching a
+ * card (interactionGate), so swiping stays smooth while it works.
  *
- * Background: while it scans, a foreground service (with a progress
- * notification) keeps the process alive and a headless "keep-alive" task
- * keeps JS timers running (see ScanServiceModule.kt). The classifier is held
- * so it isn't freed on backgrounding. Without the service (turned off in
+ * Background: while it scans, scanSession keeps the process and the model
+ * alive (see also ScanServiceModule.kt). Without the service (turned off in
  * Settings, or refused by Android) the scan pauses while minimized.
  *
  * It stops by itself when the queue is empty, and waits (without spinning)
- * for: photo access, the AI model, a resume, the battery, or the foreground.
+ * for: photo access, the AI model, a resume, the battery, more swiping (on
+ * battery it only works so far ahead: scanAhead), or the foreground.
  * Every input change calls `wake()`.
  */
 
@@ -83,43 +65,40 @@ export type ScanPhase =
   | 'paused'
   | 'done';
 
-export type PauseReason = 'user' | 'battery' | 'background' | 'error';
+export type PauseReason =
+  | 'user'
+  | 'background'
+  | 'error'
+  | PowerPauseReason
+  | AheadPauseReason;
 
 export interface ScanStatus {
   phase: ScanPhase;
   pauseReason: PauseReason | null;
-  /** The month being scanned right now. */
-  current: MonthKey | null;
-  /** The month the user is looking at (scanned first). */
-  focus: MonthKey | null;
-  /** Every month with photos, newest first; null until first loaded. */
-  months: readonly MonthSummary[] | null;
+  /** The photo being checked right now. */
+  current: Photo | null;
+  /** Every photo on the phone; null until first loaded. */
+  library: LibraryTotals | null;
   /** Why it paused with reason 'error'. */
   error: AppError | null;
 }
 
 /**
- * The scan always runs on the CPU, off the cores the UI uses. On the GPU, the
- * model's compute work holds the GPU for seconds at a time and every app's
- * drawing waits behind it (the whole phone stuttered, frames waiting ~5 s).
+ * The scan always runs on the CPU. On the GPU, the model's compute work holds
+ * the GPU for seconds at a time and every app's drawing waits behind it (the
+ * whole phone stuttered, frames waiting ~5 s).
  */
 export const SCAN_BACKEND: ClassifierBackend = 'cpu';
 
-/** In a row, after which the scan pauses (one bad photo is just skipped). */
-export const MAX_CONSECUTIVE_FAILURES = 5;
-/** Battery at or under this (and not charging) pauses the scan. */
-export const LOW_BATTERY_PERCENT = 15;
-/** The notification is updated at most this often. */
-export const NOTIFICATION_INTERVAL_MS = 1_000;
-
-export const useScanStatus = create<ScanStatus>()(() => ({
+const INITIAL_STATUS: ScanStatus = {
   phase: 'idle',
   pauseReason: null,
   current: null,
-  focus: null,
-  months: null,
+  library: null,
   error: null,
-}));
+};
+
+export const useScanStatus = create<ScanStatus>()(() => INITIAL_STATUS);
 
 // ---------------------------------------------------------------- inputs
 
@@ -129,33 +108,23 @@ let canRead = false;
 let userPaused = false;
 let failurePaused = false;
 let appActive = AppState.currentState === 'active';
-const UNKNOWN_POWER: PowerState = {
-  batteryLevel: -1,
-  charging: false,
-  powerSave: false,
-};
-let power: PowerState = UNKNOWN_POWER;
 
-// ----------------------------------------------------------------- state
+// ----------------------------------------------------------------- parts
+
+let library = createLibraryIndex();
+let power = createPowerGuard();
+let ahead = createAheadGuard();
+let prefetcher = createPrefetcher();
+let crashGuard = createCrashGuard();
+const createSession = () =>
+  createScanSession({
+    isAppActive: () => appActive,
+    progress: () => describeScan(useScanStatus.getState().library),
+  });
+let session = createSession();
 
 let loopRunning = false;
-/** Bumped by a library change: anything fetched before it is stale. */
-let generation = 0;
 let consecutiveFailures = 0;
-
-let summaries: MonthSummary[] | null = null;
-/** Photos of a month still to scan, in scan order (front = next). */
-const queues = new Map<MonthKey, Photo[]>();
-/** Months with nothing left to scan (until the library changes). */
-const finished = new Set<MonthKey>();
-
-/** Holding the classifier, and the service when it could start. */
-let active = false;
-let serviceRunning = false;
-let releaseHold: (() => void) | null = null;
-let lastNotificationAt = 0;
-/** The keep-alive headless task(s), resolved when the scan stops. */
-let keepAliveWaiters: (() => void)[] = [];
 
 const teardown: (() => void)[] = [];
 
@@ -163,16 +132,13 @@ function publish(patch: Partial<ScanStatus>) {
   useScanStatus.setState(patch);
 }
 
-function lowBattery(): boolean {
-  if (!useSettingsStore.getState().pauseOnLowBattery) {
-    return false;
-  }
-  return (
-    power.powerSave ||
-    (power.batteryLevel >= 0 &&
-      power.batteryLevel <= LOW_BATTERY_PERCENT &&
-      !power.charging)
-  );
+/** Photos the user can swipe right now. */
+function readyCount(): number {
+  return pendingFinds(
+    useScanResultsStore.getState().byMonth,
+    useDecisionsStore.getState(),
+    Date.now(),
+  ).photos.length;
 }
 
 /** Why the loop can't run right now, or null. */
@@ -189,93 +155,43 @@ function blocker(): Pick<ScanStatus, 'phase' | 'pauseReason'> | null {
   if (failurePaused) {
     return { phase: 'paused', pauseReason: 'error' };
   }
-  if (lowBattery()) {
-    return { phase: 'paused', pauseReason: 'battery' };
+  const powerReason = power.blocker();
+  if (powerReason !== null) {
+    return { phase: 'paused', pauseReason: powerReason };
   }
-  if (!appActive && !serviceRunning) {
+  const aheadReason = ahead.blocker(readyCount(), power.onBattery());
+  if (aheadReason !== null) {
+    return { phase: 'paused', pauseReason: aheadReason };
+  }
+  if (!appActive && !session.isServiceRunning()) {
     return { phase: 'paused', pauseReason: 'background' };
   }
   return null;
 }
 
-// ---------------------------------------------------------------- months
+const DONE = { phase: 'done', pauseReason: null } as const;
 
-async function loadSummaries(): Promise<MonthSummary[]> {
-  if (summaries !== null) {
-    return summaries;
-  }
-  const id = generation;
-  const loaded = await fetchMonthSummaries();
-  if (id === generation) {
-    summaries = loaded;
-    publish({ months: loaded });
-  }
-  return loaded;
+function allScanned(): boolean {
+  return canRead && library.isLoaded() && library.next() === null;
 }
 
-/** The month's photos still to scan, fetched (and pruned) on first use. */
-async function queueFor(month: MonthKey): Promise<Photo[] | null> {
-  const cached = queues.get(month);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const id = generation;
-  const { startMs, endMs } = monthRange(month);
-  const photos: Photo[] = [];
-  let cursor: string | null = null;
-  do {
-    const page = await fetchPhotosInRange(
-      startMs,
-      endMs,
-      MAX_PAGE_SIZE,
-      cursor,
-    );
-    if (id !== generation) {
-      return null; // the library changed meanwhile: start over
-    }
-    photos.push(...page.items);
-    cursor = page.nextCursor;
-  } while (cursor !== null);
-
-  // The list is complete: forget what is no longer in this month.
-  const ids = new Set(photos.map(p => p.id));
-  useScanResultsStore.getState().retain(month, ids);
-
-  const records = useScanResultsStore.getState().byMonth[month] ?? {};
-  const queue = orderPhotos(photos.filter(p => !isSettled(records[p.id])));
-  queues.set(month, queue);
-  return queue;
+/**
+ * Nothing is left to scan, so an earlier error holds nothing up any more: it
+ * must not stop the photos that arrive later.
+ */
+function finish() {
+  failurePaused = false;
+  consecutiveFailures = 0;
+  publish({ ...DONE, current: null, error: null });
 }
 
-/** The next photo to scan, or null when everything is scanned. */
-async function nextPhoto(): Promise<{ photo: Photo; month: MonthKey } | null> {
-  const months = await loadSummaries();
-  const { focus } = useScanStatus.getState();
-  for (const month of orderMonths(
-    months.map(m => m.month),
-    focus,
-  )) {
-    if (finished.has(month)) {
-      continue;
-    }
-    const queue = await queueFor(month);
-    if (queue === null) {
-      throw new StaleError();
-    }
-    const records = useScanResultsStore.getState().byMonth[month] ?? {};
-    while (queue.length > 0 && isSettled(records[queue[0]!.id])) {
-      queue.shift();
-    }
-    if (queue.length > 0) {
-      return { photo: queue[0]!, month };
-    }
-    finished.add(month);
+/** Loads the photo list (unless it changes meanwhile: see isLoaded). */
+async function loadLibrary(): Promise<void> {
+  const totals = await library.load();
+  if (totals !== null && useScanStatus.getState().library !== totals) {
+    publish({ library: totals });
   }
-  return null;
 }
-
-/** The library changed under a fetch: retry from the top. */
-class StaleError extends Error {}
 
 // ----------------------------------------------------------------- loop
 
@@ -292,35 +208,32 @@ async function loop() {
     for (;;) {
       const blocked = blocker();
       if (blocked !== null) {
-        publish({ ...blocked, current: null });
+        // With nothing left to scan, nothing is held up either.
+        if (allScanned()) {
+          finish();
+        } else {
+          publish({ ...blocked, current: null });
+        }
         return;
       }
-      const id = generation;
-      let next: Awaited<ReturnType<typeof nextPhoto>>;
-      try {
-        next = await nextPhoto();
-      } catch (error) {
-        if (error instanceof StaleError || id !== generation) {
-          continue;
-        }
-        throw error;
-      }
-      if (id !== generation || blocker() !== null) {
+      await loadLibrary();
+      if (!library.isLoaded() || blocker() !== null) {
         continue; // things changed while we looked: decide again
       }
-      if (next === null) {
-        publish({ phase: 'done', pauseReason: null, current: null });
+      const photo = library.next();
+      if (photo === null) {
+        finish();
         return;
       }
       publish({
         phase: 'scanning',
         pauseReason: null,
-        current: next.month,
+        current: photo,
         error: null,
       });
-      await activate();
-      await scanOne(next.photo, next.month);
-      notify(false);
+      await session.begin();
+      await scanOne(photo);
+      session.refreshNotification();
     }
   } catch (error) {
     // Reading the library failed: wait for a retry (resume()).
@@ -335,66 +248,32 @@ async function loop() {
     });
   } finally {
     loopRunning = false;
-    deactivate();
+    endSession();
   }
 }
 
-// ------------------------------------------------------------ prefetch
-
-/**
- * The next photo's export, started while the model works on the current
- * one, so the model never waits for a photo to be decoded.
- */
-let prefetched: PreparedPhoto | null = null;
-
-/** The prefetched export of `photo`, if that's the one; drops any other. */
-function takePrefetch(photo: Photo): PreparedPhoto | null {
-  const taken = prefetched;
-  prefetched = null;
-  if (taken !== null && taken.photoId !== photo.id) {
-    discardPrepared(taken);
-    return null;
-  }
-  return taken;
+function endSession() {
+  prefetcher.drop();
+  session.end();
 }
 
-function dropPrefetch() {
-  if (prefetched !== null) {
-    discardPrepared(prefetched);
-    prefetched = null;
-  }
-}
-
-/** Starts exporting the photo likely scanned after `photo`. */
-function prefetchAfter(photo: Photo, month: MonthKey) {
-  const queue = queues.get(month);
-  const records = useScanResultsStore.getState().byMonth[month] ?? {};
-  const next = queue?.find(p => p.id !== photo.id && !isSettled(records[p.id]));
-  if (next !== undefined) {
-    prefetched = preparePhoto(next);
-  }
-}
-
-async function scanOne(photo: Photo, month: MonthKey) {
-  const queue = queues.get(month);
+async function scanOne(photo: Photo) {
   const modelPaths = paths;
   if (modelPaths === null) {
     return;
   }
-  const prepared = takePrefetch(photo);
-  prefetchAfter(photo, month);
+  const prepared = prefetcher.take(photo);
+  crashGuard.enter(photo);
+  prefetcher.start(library.after(photo));
   try {
     const result = await analyzePhoto(photo, modelPaths, {
       // Never alongside a swipe: wait until the finger is off the card.
       hooks: { beforeStep: whenInteractionIdle },
       backend: SCAN_BACKEND,
       prepared,
-    });
+    }).finally(crashGuard.leave);
     useScanResultsStore.getState().put(toAnalyzedRecord(photo, result));
     consecutiveFailures = 0;
-    if (queue?.[0]?.id === photo.id) {
-      queue.shift();
-    }
   } catch (error) {
     const appError = toAppError(error, 'CLASSIFY_FAILED');
     if (appError.code === 'PERMISSION_DENIED') {
@@ -419,113 +298,42 @@ async function scanOne(photo: Photo, month: MonthKey) {
       code: appError.code,
       message: appError.message,
     });
-    useScanResultsStore.getState().fail(photo);
-    // Retried later, after the rest of its month.
-    if (queue?.[0]?.id === photo.id) {
-      queue.push(queue.shift()!);
+    const results = useScanResultsStore.getState();
+    const failedBefore = recordOf(results.byMonth, photo) !== undefined;
+    results.fail(photo);
+    library.defer(photo); // tried again after all the others
+    if (failedBefore) {
+      // Bad photos all meet at the end of the queue: their retries failing in
+      // a row says nothing about the scan itself.
+      return;
     }
     consecutiveFailures += 1;
-    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+    if (consecutiveFailures >= clutterConfig.scan.maxFailuresInARow) {
       failurePaused = true;
       publish({ error: appError });
     }
   }
 }
 
-// ------------------------------------------------------ service & hold
-
-function progressFor(month: MonthKey | null): ScanProgress {
-  if (month === null) {
-    return { title: 'Finding clutter', text: '', done: 0, total: 0 };
+/** Did the last run die on a photo? Counts it, and stops a crash loop. */
+function checkLastRun() {
+  const { deaths, photo } = crashGuard.check();
+  if (photo !== null) {
+    // An attempt like any other: a photo that keeps crashing is skipped.
+    useScanResultsStore.getState().fail(photo);
+    flushScanResults(); // on disk before the next crash
   }
-  const total = summaries?.find(m => m.month === month)?.count ?? 0;
-  const records = Object.values(
-    useScanResultsStore.getState().byMonth[month] ?? {},
-  );
-  const now = Date.now();
-  let done = 0;
-  let found = 0;
-  for (const record of records) {
-    if (isSettled(record)) {
-      done += 1;
-    }
-    if (isClutter(scoreRecord(record, now))) {
-      found += 1;
-    }
+  if (deaths >= clutterConfig.scan.maxCrashesInARow) {
+    logger.error('Scan paused: the app keeps dying during it', { deaths });
+    failurePaused = true;
+    publish({
+      error: new AppError('CLASSIFY_FAILED', {
+        message: `Died ${deaths} times in a row while scanning`,
+        userMessage:
+          'Picwise closed several times while scanning. Your phone may be low on memory: close other apps, then try again.',
+      }),
+    });
   }
-  return {
-    title: `Finding clutter in ${formatMonth(month)}`,
-    text: `${Math.min(done, total)} of ${total} photos · ${found} found`,
-    done: Math.min(done, total),
-    total,
-  };
-}
-
-function notify(force: boolean) {
-  if (!serviceRunning) {
-    return;
-  }
-  const now = Date.now();
-  if (!force && now - lastNotificationAt < NOTIFICATION_INTERVAL_MS) {
-    return;
-  }
-  lastNotificationAt = now;
-  updateScanService(progressFor(useScanStatus.getState().current));
-}
-
-async function startService() {
-  if (
-    serviceRunning ||
-    !appActive ||
-    !useSettingsStore.getState().scanInBackground
-  ) {
-    return;
-  }
-  await requestScanNotificationsOnce();
-  if (!active || !appActive) {
-    return; // stopped, or minimized while the permission dialog was up
-  }
-  serviceRunning = await startScanService(
-    progressFor(useScanStatus.getState().current),
-  );
-  if (serviceRunning && !active) {
-    stopScanService(); // stopped while it was starting
-    serviceRunning = false;
-  }
-  if (serviceRunning) {
-    startKeepAlive();
-  }
-}
-
-function stopService() {
-  if (serviceRunning) {
-    serviceRunning = false;
-    stopKeepAlive();
-    stopScanService();
-  }
-  const waiters = keepAliveWaiters;
-  keepAliveWaiters = [];
-  waiters.forEach(resolve => resolve());
-}
-
-async function activate() {
-  if (active) {
-    return;
-  }
-  active = true;
-  releaseHold = holdClassifier();
-  await startService();
-}
-
-function deactivate() {
-  if (!active) {
-    return;
-  }
-  active = false;
-  dropPrefetch();
-  stopService();
-  releaseHold?.();
-  releaseHold = null;
 }
 
 // ------------------------------------------------------------ listeners
@@ -536,59 +344,27 @@ function onAppStateChange(state: AppStateStatus) {
     return;
   }
   appActive = nowActive;
-  if (appActive && active) {
+  if (appActive) {
     // e.g. the service stopped while we were away (Android's time limit).
-    startService().catch(() => undefined);
+    session.ensureService().catch(() => undefined);
   }
   wake();
 }
 
 /** Re-reads the library after a change (also our own deletes). */
 function invalidate() {
-  generation += 1;
-  dropPrefetch();
-  summaries = null;
-  queues.clear();
-  finished.clear();
-  pruneDeleted().catch(() => undefined);
+  library.invalidate();
+  prefetcher.drop();
   if (canRead) {
-    loadSummaries().catch(error =>
-      logger.warn('Scan: months reload failed', { error }),
-    );
+    // Also while the scan can't run: the deck shows the totals, and whether
+    // anything is left to scan at all.
+    loadLibrary()
+      .then(wake)
+      .catch(error =>
+        logger.warn('Scan: reading the library failed', { error }),
+      );
   }
   wake();
-}
-
-/**
- * Photos deleted elsewhere (another app, the system) drop out of Review and
- * the deck: the marked ones and every clutter card still waiting. Their
- * months may not be scanned again for a long time, so their stored results
- * can't wait for that to be pruned.
- */
-async function pruneDeleted() {
-  if (!canRead) {
-    return;
-  }
-  const { marked, kept } = useDecisionsStore.getState();
-  const ids = new Set(marked.keys());
-  const now = Date.now();
-  for (const records of Object.values(useScanResultsStore.getState().byMonth)) {
-    for (const record of Object.values(records)) {
-      const id = record.photo.id;
-      if (
-        !kept.has(id) &&
-        !ids.has(id) &&
-        isClutter(scoreRecord(record, now))
-      ) {
-        ids.add(id);
-      }
-    }
-  }
-  if (ids.size === 0) {
-    return;
-  }
-  const existing = await filterExistingPhotos([...ids]);
-  forgetPhotos(new Set([...ids].filter(id => !existing.has(id))));
 }
 
 // ------------------------------------------------------------------ API
@@ -599,6 +375,7 @@ export function startScanEngine(): void {
     return;
   }
   started = true;
+  checkLastRun();
   appActive = AppState.currentState === 'active';
   const appState = AppState.addEventListener('change', onAppStateChange);
   teardown.push(() => appState.remove());
@@ -607,32 +384,40 @@ export function startScanEngine(): void {
     subscribeToScanService({
       onPauseRequested: () => pauseScan(),
       onPowerStateChanged: state => {
-        power = state;
+        power.update(state);
         wake();
       },
       onServiceStopped: reason => {
         logger.warn('Scan service stopped by the system', { reason });
-        serviceRunning = false;
-        stopKeepAlive();
+        session.serviceStopped();
         wake();
       },
     }),
   );
   getPowerState().then(state => {
-    power = state;
+    power.update(state);
     wake();
   });
+  // Swiping makes room for more cards.
+  teardown.push(
+    useDecisionsStore.subscribe(() => {
+      if (useScanStatus.getState().pauseReason === 'enough-ready') {
+        wake();
+      }
+    }),
+  );
   // Settings that change what the loop may do.
   teardown.push(
     useSettingsStore.subscribe((state, previous) => {
       if (state.scanInBackground !== previous.scanInBackground) {
-        if (!state.scanInBackground && serviceRunning) {
-          stopService();
-        } else if (state.scanInBackground && active) {
-          startService().catch(() => undefined);
+        if (state.scanInBackground) {
+          session.ensureService().catch(() => undefined);
+        } else if (session.isServiceRunning()) {
+          session.stopService();
         }
       }
       if (state.pauseOnLowBattery !== previous.pauseOnLowBattery) {
+        power.clearOverride();
         wake();
       }
     }),
@@ -655,26 +440,24 @@ export function configureScan(input: {
   }
 }
 
-/** Scans this month first (the one on screen). */
-export function setScanFocus(month: MonthKey): void {
-  if (useScanStatus.getState().focus !== month) {
-    publish({ focus: month });
-    wake();
-  }
-}
-
 export function pauseScan(): void {
   userPaused = true;
   publish({ phase: 'paused', pauseReason: 'user', current: null });
   // The current photo finishes; the loop stops before the next one.
   if (!loopRunning) {
-    deactivate();
+    endSession();
   }
 }
 
-/** Resumes after a pause (also retries after an error). */
+/**
+ * The user asked to scan now: resumes after a pause, retries after an error,
+ * or overrides the battery pause on screen ("Scan anyway").
+ */
 export function resumeScan(): void {
   userPaused = false;
+  const { pauseReason } = useScanStatus.getState();
+  power.override(pauseReason);
+  ahead.override(pauseReason);
   if (failurePaused) {
     failurePaused = false;
     consecutiveFailures = 0;
@@ -690,13 +473,13 @@ export function resumeScan(): void {
  * the scan stops, which finishes the task.
  */
 export function keepAliveTask(): Promise<void> {
-  if (!active) {
-    return Promise.resolve();
-  }
-  return new Promise(resolve => keepAliveWaiters.push(resolve));
+  return session.untilStopped();
 }
 
-/** Forgets what the engine fetched (e.g. after clearing scan data). */
+/**
+ * Reads the library again (e.g. after clearing scan data, or when other
+ * photos may have been shared with us).
+ */
 export function rescanAll(): void {
   invalidate();
 }
@@ -704,30 +487,20 @@ export function rescanAll(): void {
 /** Test-only: back to a fresh engine. */
 export function resetScanEngineForTests(): void {
   teardown.splice(0).forEach(fn => fn());
-  deactivate();
+  endSession();
   started = false;
   paths = null;
   canRead = false;
   userPaused = false;
   failurePaused = false;
   appActive = true;
-  power = UNKNOWN_POWER;
-  dropPrefetch();
   loopRunning = false;
-  generation = 0;
   consecutiveFailures = 0;
-  summaries = null;
-  queues.clear();
-  finished.clear();
-  serviceRunning = false;
-  lastNotificationAt = 0;
-  keepAliveWaiters = [];
-  useScanStatus.setState({
-    phase: 'idle',
-    pauseReason: null,
-    current: null,
-    focus: null,
-    months: null,
-    error: null,
-  });
+  library = createLibraryIndex();
+  power = createPowerGuard();
+  ahead = createAheadGuard();
+  prefetcher = createPrefetcher();
+  crashGuard = createCrashGuard();
+  session = createSession();
+  useScanStatus.setState(INITIAL_STATUS);
 }

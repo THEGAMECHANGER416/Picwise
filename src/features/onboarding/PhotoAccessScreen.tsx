@@ -30,7 +30,7 @@ const PROMISES: readonly Feature[] = [
   {
     icon: CloudOff,
     title: 'No cloud, no account',
-    description: 'Picwise works fully offline.',
+    description: 'Works offline once its AI model is downloaded.',
   },
   {
     icon: Trash2,
@@ -122,7 +122,7 @@ export function PhotoAccessScreen(_props: Props) {
       <View style={styles.copy}>
         <Text variant="display">Let Picwise see your photos</Text>
         <Text variant="body" color="secondary">
-          Access is needed to find duplicates and clutter. Here's our promise:
+          Access is needed to find clutter. Here's our promise:
         </Text>
       </View>
       {unavailable ? (

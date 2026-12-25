@@ -90,8 +90,7 @@ export function useDragSelect({ photos, layout }: DragSelectOptions) {
   // ---- JS side: selection + feedback -------------------------------------
   const selectMode = useRef(true);
   const dragEndedAt = useRef(0);
-  // Shared via the store so background reloads can wait for the drag to end.
-  const dragging = useSelectionStore(s => s.dragging);
+  // In the store: the list locks its scrolling and background reloads wait.
   const setDragging = useSelectionStore(s => s.setDragging);
   // Unmounting mid-drag (e.g. navigation) must not leave the flag stuck.
   useEffect(() => () => setDragging(false), [setDragging]);
@@ -135,6 +134,11 @@ export function useDragSelect({ photos, layout }: DragSelectOptions) {
     AccessibilityInfo.announceForAccessibility(`${count} selected`);
   }, [setDragging]);
 
+  /** A new touch: whatever it does, it isn't the end of the last drag. */
+  const beginTouch = useCallback(() => {
+    dragEndedAt.current = 0;
+  }, []);
+
   // ---- gesture (UI thread) -----------------------------------------------
   const gesture = usePanGesture({
     activateAfterLongPress: LONG_PRESS_MS,
@@ -153,7 +157,9 @@ export function useDragSelect({ photos, layout }: DragSelectOptions) {
         ) === null
       ) {
         GestureStateManager.fail(event.handlerTag);
+        return;
       }
+      scheduleOnRN(beginTouch);
     },
     onActivate: event => {
       'worklet';
@@ -220,7 +226,7 @@ export function useDragSelect({ photos, layout }: DragSelectOptions) {
     [],
   );
 
-  return { gesture, dragging, trackScroll, trackHeaderHeight, justDragged };
+  return { gesture, trackScroll, trackHeaderHeight, justDragged };
 }
 
 function hitTest(

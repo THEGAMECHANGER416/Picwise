@@ -37,7 +37,7 @@ describe('onboarding flow', () => {
     useSettingsStore.setState({ hasCompletedOnboarding: false });
   });
 
-  it('goes Welcome → Photo access → Gallery and persists completion', async () => {
+  it('goes Welcome → Photo access → deck and persists completion', async () => {
     let renderer: Renderer | undefined;
     await ReactTestRenderer.act(async () => {
       renderer = ReactTestRenderer.create(<App />);
@@ -53,7 +53,7 @@ describe('onboarding flow', () => {
       expect(() => pressable(app, 'Go back')).not.toThrow();
 
       await press(app, 'Allow photo access');
-      expect(hasText(app, 'Space used')).toBe(true);
+      expect(() => pressable(app, 'All photos')).not.toThrow();
 
       const persisted = JSON.parse(storage.getString('settings') ?? '{}');
       expect(persisted.state.hasCompletedOnboarding).toBe(true);
