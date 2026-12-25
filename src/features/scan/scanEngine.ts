@@ -26,7 +26,7 @@ import { createPowerGuard, type PowerPauseReason } from './scanPower';
 import { createPrefetcher } from './scanPrefetch';
 import { describeScan } from './scanProgress';
 import { toAnalyzedRecord } from './scanRecord';
-import { useScanResultsStore } from './scanResultsStore';
+import { recordOf, useScanResultsStore } from './scanResultsStore';
 import { createScanSession } from './scanSession';
 
 /**
@@ -146,6 +146,16 @@ function allScanned(): boolean {
   return canRead && library.isLoaded() && library.next() === null;
 }
 
+/**
+ * Nothing is left to scan, so an earlier error holds nothing up any more: it
+ * must not stop the photos that arrive later.
+ */
+function finish() {
+  failurePaused = false;
+  consecutiveFailures = 0;
+  publish({ ...DONE, current: null, error: null });
+}
+
 /** Loads the photo list (unless it changes meanwhile: see isLoaded). */
 async function loadLibrary(): Promise<void> {
   const totals = await library.load();
@@ -170,7 +180,11 @@ async function loop() {
       const blocked = blocker();
       if (blocked !== null) {
         // With nothing left to scan, nothing is held up either.
-        publish({ ...(allScanned() ? DONE : blocked), current: null });
+        if (allScanned()) {
+          finish();
+        } else {
+          publish({ ...blocked, current: null });
+        }
         return;
       }
       await loadLibrary();
@@ -179,7 +193,7 @@ async function loop() {
       }
       const photo = library.next();
       if (photo === null) {
-        publish({ ...DONE, current: null });
+        finish();
         return;
       }
       publish({
@@ -254,8 +268,15 @@ async function scanOne(photo: Photo) {
       code: appError.code,
       message: appError.message,
     });
-    useScanResultsStore.getState().fail(photo);
+    const results = useScanResultsStore.getState();
+    const failedBefore = recordOf(results.byMonth, photo) !== undefined;
+    results.fail(photo);
     library.defer(photo); // tried again after all the others
+    if (failedBefore) {
+      // Bad photos all meet at the end of the queue: their retries failing in
+      // a row says nothing about the scan itself.
+      return;
+    }
     consecutiveFailures += 1;
     if (consecutiveFailures >= clutterConfig.scan.maxFailuresInARow) {
       failurePaused = true;

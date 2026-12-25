@@ -522,6 +522,56 @@ describe('scan engine', () => {
     expect(status().phase).toBe('done');
   });
 
+  it('finishes when many bad photos are retried at the end', async () => {
+    const count = MAX_CONSECUTIVE_FAILURES + 1;
+    // Never two bad ones in a row, until only their retries are left.
+    setLibrary(
+      Array.from({ length: count }, (_, i) => [
+        photo(`bad${i}`, MARCH - 2 * i),
+        photo(`good${i}`, MARCH - 2 * i - 1),
+      ]).flat(),
+    );
+    analyze.mockImplementation(async (p: Photo) => {
+      if (p.id.startsWith('bad')) {
+        throw new AppError('CLASSIFY_FAILED');
+      }
+      return RESULT;
+    });
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    await settle();
+    expect(status()).toMatchObject({ phase: 'done', pauseReason: null });
+    expect(analyze).toHaveBeenCalledTimes(count * MAX_ATTEMPTS + count);
+  });
+
+  it('scans new photos after an error that no longer matters', async () => {
+    setLibrary(
+      Array.from({ length: MAX_CONSECUTIVE_FAILURES }, (_, i) =>
+        photo(String(i), MARCH - i),
+      ),
+    );
+    analyze.mockRejectedValue(new AppError('CLASSIFY_FAILED'));
+    startScanEngine();
+    configureScan({ paths: PATHS, canRead: true });
+    await settle();
+    expect(status()).toMatchObject({ phase: 'paused', pauseReason: 'error' });
+
+    // The photos behind it are deleted: nothing is left to scan.
+    setLibrary([]);
+    libraryChanged();
+    await settle();
+    expect(status()).toMatchObject({ phase: 'done', error: null });
+
+    analyze.mockClear();
+    analyze.mockResolvedValue(RESULT);
+    setLibrary([photo('new', MARCH)]);
+    libraryChanged();
+    await settle();
+    expect(scannedIds()).toEqual(['new']);
+    expect(status().phase).toBe('done');
+  });
+
   it('pauses when minimized without the service', async () => {
     setLibrary([photo('a', MARCH)]);
     service.startService.mockResolvedValueOnce(false); // Android refused

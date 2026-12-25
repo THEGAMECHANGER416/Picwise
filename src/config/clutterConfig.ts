@@ -58,7 +58,7 @@ export interface ClutterConfig {
   readonly scan: {
     /** Unplugged at or under this, the scan pauses. */
     readonly lowBatteryPercent: number;
-    /** In a row, after which the scan pauses (one bad photo is skipped). */
+    /** Different photos in a row, after which the scan pauses. */
     readonly maxFailuresInARow: number;
     /** A photo that failed this often is skipped from then on. */
     readonly maxAttemptsPerPhoto: number;
