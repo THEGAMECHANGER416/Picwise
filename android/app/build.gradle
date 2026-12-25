@@ -91,6 +91,31 @@ if (vMinor > 99 || vPatch > 99) {
 }
 def appVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
 
+/**
+ * The Google Play upload key, kept outside the repo: ~/.picwise/signing.properties
+ * (or the file PICWISE_SIGNING_FILE points to). See "Releasing" in README.md.
+ * Without it, release APKs are signed with the debug key, to try them on a
+ * phone, and bundles for Google Play are refused.
+ */
+def signingFile = new File(System.getenv("PICWISE_SIGNING_FILE") ?:
+        "${System.getProperty('user.home')}/.picwise/signing.properties")
+def uploadKey = null
+if (signingFile.exists()) {
+    uploadKey = new Properties()
+    signingFile.withInputStream { uploadKey.load(it) }
+    ["storeFile", "storePassword", "keyAlias", "keyPassword"].each {
+        if (!uploadKey.getProperty(it)) {
+            throw new GradleException("${it} is missing in ${signingFile}")
+        }
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    if (uploadKey == null && graph.hasTask("${project.path}:bundleRelease")) {
+        throw new GradleException("No upload key: ${signingFile} not found. " +
+                "Google Play rejects bundles signed with the debug key. See \"Releasing\" in README.md.")
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -115,15 +140,22 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (uploadKey != null) {
+            upload {
+                // Relative to signing.properties.
+                storeFile signingFile.toPath().resolveSibling(uploadKey.getProperty("storeFile")).toFile()
+                storePassword uploadKey.getProperty("storePassword")
+                keyAlias uploadKey.getProperty("keyAlias")
+                keyPassword uploadKey.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig uploadKey != null ? signingConfigs.upload : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
