@@ -15,13 +15,14 @@ import { inferenceCores } from './inferenceCores';
 import type { ModelPaths } from './modelManifest';
 import type { PhotoContext } from './photoContext';
 import {
+  type Content,
+  CONTENT_QUESTION,
+  DETAIL_QUESTIONS,
   type ImageKind,
-  KIND_QUESTIONS,
   KINDS,
   PHOTO_QUALITIES,
   type PhotoQuality,
   type Subtype,
-  SUBTYPE_QUESTIONS,
   subtypesOf,
 } from './questions';
 
@@ -397,9 +398,10 @@ async function ensureLoaded(options: ClassifierOptions): Promise<Loaded> {
 /**
  * Classifies one image file (a local path, e.g. from
  * `exportPhotoForAnalysis`), with the photo's details as context:
- *   1. the kind (camera photo, screenshot, graphic, document);
- *   2. the subtype, from the options of the kind picked in 1 (and, for a
- *      camera photo, how well it was taken).
+ *   1. what it shows, which gives its kind (camera photo, screenshot,
+ *      graphic, document) and what is in a camera photo;
+ *   2. the subtype, from the options of the kind picked in 1, or how well a
+ *      camera photo was taken.
  * Both stages run in one queued task, so the model can't be released between
  * them. Loads the model first if needed (or reloads it when the backend
  * changed); see ClassifyHooks. Rejects with an AppError.
@@ -446,10 +448,10 @@ export function classifyImage(
       }
     };
 
-    const stage1 = await decide(KIND_QUESTIONS);
+    const stage1 = await decide(CONTENT_QUESTION);
     const modelKinds = kindProbabilities(stage1.answers);
     const kind = pickKind(modelKinds, photo.hints);
-    const stage2 = await decide(SUBTYPE_QUESTIONS[kind.label]);
+    const stage2 = await decide(DETAIL_QUESTIONS[kind.label]);
 
     const inputTokens = stage1.usage.input_tokens + stage2.usage.input_tokens;
     logger.info('Photo classified', {
@@ -458,7 +460,7 @@ export function classifyImage(
       backend: actual,
       inputTokens,
       // The model's raw answers, to tune the questions on real photos.
-      kind: stage1.answers.kind?.probabilities,
+      content: stage1.answers.content?.probabilities,
       subtype: (stage2.answers as RawStage2).subtype?.probabilities,
     });
 
@@ -495,10 +497,12 @@ interface RawChoice {
   probabilities?: Partial<Record<string, number>>;
 }
 interface RawStage1 {
-  kind?: RawChoice;
+  content?: RawChoice;
 }
 interface RawStage2 {
+  /** Every kind but camera photos (theirs comes from stage 1). */
   subtype?: RawChoice;
+  /** Camera photos only. */
   quality?: RawChoice;
 }
 
@@ -514,21 +518,49 @@ function unexpected(answers: unknown): AppError {
   });
 }
 
-/** Stage 1's kind probabilities; throws on an answer that isn't one. */
+const CONTENTS = Object.keys(CONTENT_QUESTION.content.criteria) as Content[];
+const CAMERA_CONTENTS = subtypesOf('camera photo');
+
+/**
+ * Stage 1's answer as kind probabilities: a camera photo is as likely as all
+ * its options together. Throws on an answer that isn't an option.
+ */
 function kindProbabilities(answers: RawStage1): Record<ImageKind, number> {
-  const { kind } = answers;
-  if (!kind || !KINDS.some(k => k === kind.choice)) {
+  const { content } = answers;
+  if (!content || !CONTENTS.some(c => c === content.choice)) {
     throw unexpected(answers);
   }
+  const p = (option: Content) => probability(content.probabilities?.[option]);
   return Object.fromEntries(
-    KINDS.map(k => [k, probability(kind.probabilities?.[k])]),
+    KINDS.map(k => [
+      k,
+      k === 'camera photo'
+        ? probability(CAMERA_CONTENTS.reduce((sum, c) => sum + p(c), 0))
+        : p(k),
+    ]),
   ) as Record<ImageKind, number>;
+}
+
+/** What is in a camera photo: stage 1's camera options, summing to 1. */
+function cameraContent({ content }: RawStage1): RawChoice {
+  const weights = CAMERA_CONTENTS.map(c =>
+    // Floored: a file name can make it a camera photo against the model.
+    Math.max(1e-6, probability(content?.probabilities?.[c])),
+  );
+  const total = weights.reduce((a, b) => a + b, 0);
+  const top = weights.indexOf(Math.max(...weights));
+  return {
+    choice: CAMERA_CONTENTS[top],
+    probabilities: Object.fromEntries(
+      CAMERA_CONTENTS.map((c, i) => [c, weights[i]! / total]),
+    ),
+  };
 }
 
 export interface RawClassification {
   stage1: RawStage1;
   stage2: RawStage2;
-  /** The kind picked after the nudge (stage 2 asked its subtypes). */
+  /** The kind picked after the nudge (stage 2 asked its details). */
   kind: ReturnType<typeof pickKind>;
   photo: Pick<PhotoContext, 'hints' | 'ageDays' | 'sizeBytes'>;
 }
@@ -544,14 +576,15 @@ export function toClassification(
   const { stage1, stage2, kind, photo } = raw;
   const modelProbabilities = kindProbabilities(stage1);
   const options: string[] = subtypesOf(kind.label);
-  const label = options.find(s => s === stage2.subtype?.choice);
-  const quality =
-    kind.label === 'camera photo' ? qualityOf(stage2.quality) : null;
+  const isCamera = kind.label === 'camera photo';
+  const subtype = isCamera ? cameraContent(stage1) : stage2.subtype;
+  const label = options.find(s => s === subtype?.choice);
+  const quality = isCamera ? qualityOf(stage2.quality) : null;
   if (!label || quality === undefined) {
     throw unexpected({ ...stage1, ...stage2 });
   }
   const probabilities = Object.fromEntries(
-    options.map(s => [s, probability(stage2.subtype?.probabilities?.[s])]),
+    options.map(s => [s, probability(subtype?.probabilities?.[s])]),
   ) as Partial<Record<Subtype, number>>;
   const clutter = scoreClutter({
     kind: kind.label,

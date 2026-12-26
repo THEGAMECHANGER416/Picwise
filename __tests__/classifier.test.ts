@@ -22,18 +22,22 @@ const PHOTO: PhotoContext = {
   ageDays: 800,
 };
 
-/** Model answers per stage; the kind leans to camera photo before the nudge. */
-const STAGE1 = {
-  kind: {
+/** Model answers per stage, for a meme and for a photo of people. */
+const MEME_CONTENT = {
+  content: {
     type: 'choice',
-    choice: 'camera photo',
+    choice: 'graphic',
+    confidence: 0.6,
+    probabilities: { people: 0.2, graphic: 0.7, screenshot: 0.05 },
+  },
+};
+/** `graphic` is its strongest single option, all camera ones together more. */
+const PEOPLE_CONTENT = {
+  content: {
+    type: 'choice',
+    choice: 'graphic',
     confidence: 0.1,
-    probabilities: {
-      'camera photo': 0.45,
-      graphic: 0.35,
-      screenshot: 0.1,
-      document: 0.1,
-    },
+    probabilities: { people: 0.36, food: 0.2, graphic: 0.4, document: 0.04 },
   },
 };
 const GRAPHIC_SUBTYPE = {
@@ -44,13 +48,7 @@ const GRAPHIC_SUBTYPE = {
     probabilities: { meme: 0.8, 'social post': 0.1, quote: 0.1 },
   },
 };
-const CAMERA_SUBTYPE = {
-  subtype: {
-    type: 'choice',
-    choice: 'people',
-    confidence: 0.6,
-    probabilities: { people: 0.9, pets: 0.1 },
-  },
+const CAMERA_QUALITY = {
   quality: {
     type: 'choice',
     choice: 'clear',
@@ -62,14 +60,11 @@ const CAMERA_SUBTYPE = {
 type DecideArgs = { questions: Record<string, unknown>; state: unknown };
 
 /** Answers like the model: by which question set was asked. */
-function answer({ questions }: DecideArgs) {
-  if ('kind' in questions) {
-    return { answers: STAGE1, tokens: 300 };
+function answer({ questions }: DecideArgs, content: object) {
+  if ('content' in questions) {
+    return content;
   }
-  const subtype = questions.subtype as { criteria: Record<string, string> };
-  return 'meme' in subtype.criteria
-    ? { answers: GRAPHIC_SUBTYPE, tokens: 300 }
-    : { answers: CAMERA_SUBTYPE, tokens: 600 }; // + the quality question
+  return 'quality' in questions ? CAMERA_QUALITY : GRAPHIC_SUBTYPE;
 }
 
 function deferred<T>() {
@@ -78,21 +73,22 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function fakeContext(decisionType = 'lfm2-d1-omni', gpu = false) {
+function fakeContext(
+  decisionType = 'lfm2-d1-omni',
+  gpu = false,
+  content: object = MEME_CONTENT,
+) {
   return {
     gpu,
     reasonNoGPU: gpu ? '' : 'no OpenCL',
     devices: [],
     model: { decision: { type: decisionType, imageInput: true } },
     initMultimodal: jest.fn(async () => true),
-    decide: jest.fn(async (args: DecideArgs) => {
-      const { answers, tokens } = answer(args);
-      return {
-        model: 'd1-omni-600M',
-        answers,
-        usage: { input_tokens: tokens, output_tokens: 0 },
-      };
-    }),
+    decide: jest.fn(async (args: DecideArgs) => ({
+      model: 'd1-omni-600M',
+      answers: answer(args, content),
+      usage: { input_tokens: 300, output_tokens: 0 },
+    })),
     release: jest.fn(async () => undefined),
   };
 }
@@ -151,10 +147,8 @@ describe('classifier', () => {
     expect(ctx.decide).toHaveBeenCalledWith(
       expect.objectContaining({ state: null, images: ['/cache/a.jpg'] }),
     );
-    // The model leaned camera photo; "shared from WhatsApp" tips it to graphic.
-    expect(a.kind.modelProbabilities['camera photo']).toBe(0.45);
+    expect(a.kind.modelProbabilities.graphic).toBe(0.7);
     expect(a.kind.label).toBe('graphic');
-    expect(a.kind.probabilities.graphic).toBeGreaterThan(0.5);
     expect(a.subtype.label).toBe('meme');
     expect(a.subtype.probability).toBe(0.8);
     expect(a.quality).toBeNull();
@@ -164,19 +158,40 @@ describe('classifier', () => {
     expect(b.subtype.label).toBe('meme');
   });
 
-  it('asks the camera subtypes when the photo stays a camera photo', async () => {
-    initLlama.mockResolvedValue(fakeContext());
-    const camera: PhotoContext = {
-      ...PHOTO,
-      hints: { screenshot: false, sharedFrom: null, camera: true },
-      ageDays: 3,
-    };
-    const result = await classifier.classifyImage('/a.jpg', camera, CPU);
+  it('keeps an old WhatsApp photo of people, and takes what is in it from stage 1', async () => {
+    const ctx = fakeContext(undefined, false, PEOPLE_CONTENT);
+    initLlama.mockResolvedValue(ctx);
+    const result = await classifier.classifyImage('/a.jpg', PHOTO, CPU);
     expect(result.kind.label).toBe('camera photo');
+    expect(result.kind.modelProbabilities['camera photo']).toBeCloseTo(0.56);
     expect(result.subtype.label).toBe('people');
+    expect(result.subtype.probability).toBeCloseTo(0.36 / 0.56);
     expect(result.quality?.label).toBe('clear');
-    expect(result.clutter.probability).toBeLessThan(0.5);
-    expect(result.inputTokens).toBe(900);
+    expect(result.clutter.isClutter).toBe(false);
+    expect(ctx.decide).toHaveBeenCalledTimes(2);
+  });
+
+  it('still says what is in it when only the file name makes it a camera photo', () => {
+    const result = classifier.toClassification(
+      {
+        stage1: {
+          content: { choice: 'screenshot', probabilities: { screenshot: 1 } },
+        },
+        stage2: CAMERA_QUALITY,
+        kind: {
+          label: 'camera photo',
+          probabilities: {
+            'camera photo': 1,
+            screenshot: 0,
+            graphic: 0,
+            document: 0,
+          },
+        },
+        photo: PHOTO,
+      },
+      { inputTokens: 1, durationMs: 1, backend: 'cpu', imageSize: 'small' },
+    );
+    expect(result.subtype.probability).toBeCloseTo(0.2);
   });
 
   it('sizes the image token cap and batch by image size, and reloads when it changes', async () => {
@@ -420,7 +435,7 @@ describe('classifier', () => {
       },
     } as const;
     const stage1 = {
-      kind: { choice: 'screenshot', probabilities: { screenshot: 1 } },
+      content: { choice: 'screenshot', probabilities: { screenshot: 1 } },
     };
     // A subtype that is not an option of the picked kind.
     expect(() =>
@@ -437,7 +452,7 @@ describe('classifier', () => {
     expect(() =>
       classifier.toClassification(
         {
-          stage1: { kind: { choice: 'selfie' } },
+          stage1: { content: { choice: 'selfie' } },
           stage2: { subtype: { choice: 'map' } },
           kind,
           photo: PHOTO,
@@ -460,7 +475,7 @@ describe('classifier', () => {
     const result = classifier.toClassification(
       {
         stage1: {
-          kind: { choice: 'screenshot', probabilities: { screenshot: 1.4 } },
+          content: { choice: 'screenshot', probabilities: { screenshot: 1.4 } },
         },
         stage2: { subtype: { choice: 'map', probabilities: { map: 1.4 } } },
         kind,

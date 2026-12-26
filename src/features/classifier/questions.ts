@@ -2,9 +2,10 @@ import type { DecisionQuestions } from 'llama.rn';
 
 /**
  * What the model is asked about every photo, in two stages:
- *   1. KIND_QUESTIONS: which of 4 kinds of image it is.
- *   2. SUBTYPE_QUESTIONS[kind]: what is in it, from the list of that kind
- *      (camera photos are also asked how well they were taken).
+ *   1. CONTENT_QUESTION: what it shows. One option per kind of camera photo
+ *      (people, food…), and one each for graphics, screenshots and documents.
+ *   2. DETAIL_QUESTIONS[kind]: which graphic, screenshot or document it is,
+ *      or how well a camera photo was taken.
  * Typed `as const` so `decide()` infers the exact answer shape.
  *
  * The model is never asked "is this clutter?": that is a judgement about the
@@ -17,8 +18,11 @@ import type { DecisionQuestions } from 'llama.rn';
  *   descriptions are what it matches: concrete, visual, positive (no "not X").
  *   choice / noul / score are all read that way; choice with named options is
  *   the most direct, so every question here is one.
- * - Each question is its own pass over the image: 2 passes, 3 for camera
- *   photos.
+ * - Name what is in the picture, not how it was made. With one option for all
+ *   camera photos ("a photo of the real world taken with a camera"), 3 in 10
+ *   photos of people came out as graphics or screenshots; with "a person or a
+ *   group of people" next to food, places and so on, almost none did.
+ * - Each question is its own pass over the image: 2 passes a photo.
  * - The model sees the image only, not the file name or album: with them it
  *   matched words like "Screenshot_…" instead of looking. The details nudge
  *   the answers afterwards (clutterScore.ts).
@@ -27,12 +31,20 @@ import type { DecisionQuestions } from 'llama.rn';
  * - Criteria are kept short: image + one question must fit in one batch
  *   (TEXT_TOKENS in classifier.ts).
  */
-export const KIND_QUESTIONS = {
-  kind: {
+const CAMERA_PHOTO_CONTENT = {
+  people: 'A photo of a person or a group of people',
+  pets: 'A photo of a pet or other animal',
+  scenery: 'A photo of a room, building, street, landscape or sky',
+  food: 'A photo of food or drinks',
+  things: 'A photo of a vehicle, furniture, a gadget or a household item',
+} as const;
+
+export const CONTENT_QUESTION = {
+  content: {
     type: 'choice',
-    instructions: 'What kind of image is this?',
+    instructions: 'What does this image show?',
     criteria: {
-      'camera photo': 'A photo of the real world taken with a camera',
+      ...CAMERA_PHOTO_CONTENT,
       graphic:
         'A meme, social media post, greeting, quote, poster or edited picture with text on it',
       screenshot:
@@ -43,26 +55,20 @@ export const KIND_QUESTIONS = {
   },
 } as const satisfies DecisionQuestions;
 
-export type ImageKind = keyof (typeof KIND_QUESTIONS)['kind']['criteria'];
+/** An answer to CONTENT_QUESTION. */
+export type Content = keyof (typeof CONTENT_QUESTION)['content']['criteria'];
+
+type CameraContent = keyof typeof CAMERA_PHOTO_CONTENT;
+
+export type ImageKind = 'camera photo' | Exclude<Content, CameraContent>;
 
 /*
  * No "other" option: the model scores every option against the image, and a
  * catch-all like "anything else on a screen" fits every screenshot about as
  * well as the right answer, so it won almost every time.
  */
-export const SUBTYPE_QUESTIONS = {
+export const DETAIL_QUESTIONS = {
   'camera photo': {
-    subtype: {
-      type: 'choice',
-      instructions: 'What is this photo mainly of?',
-      criteria: {
-        people: 'People: a portrait, selfie or group',
-        pets: 'A pet or other animal',
-        scenery: 'A place, building, landscape or sky',
-        food: 'Food or drinks',
-        things: 'An object, product or something to remember',
-      },
-    },
     quality: {
       type: 'choice',
       instructions: 'How well was this photo taken?',
@@ -119,12 +125,15 @@ export const SUBTYPE_QUESTIONS = {
   },
 } as const satisfies Record<ImageKind, DecisionQuestions>;
 
-export type Subtype<K extends ImageKind = ImageKind> = K extends ImageKind
-  ? keyof (typeof SUBTYPE_QUESTIONS)[K]['subtype']['criteria']
+/** What is in a photo of kind `K`; a camera photo's comes from stage 1. */
+export type Subtype<K extends ImageKind = ImageKind> = K extends 'camera photo'
+  ? CameraContent
+  : K extends Exclude<ImageKind, 'camera photo'>
+  ? keyof (typeof DETAIL_QUESTIONS)[K]['subtype']['criteria']
   : never;
 
 export type PhotoQuality =
-  keyof (typeof SUBTYPE_QUESTIONS)['camera photo']['quality']['criteria'];
+  keyof (typeof DETAIL_QUESTIONS)['camera photo']['quality']['criteria'];
 
 /** Display order and labels of the kinds. */
 export const KIND_LABELS: Record<ImageKind, string> = {
@@ -138,11 +147,14 @@ export const KINDS = Object.keys(KIND_LABELS) as ImageKind[];
 
 /** The subtype options of a kind, in display order. */
 export function subtypesOf<K extends ImageKind>(kind: K): Subtype<K>[] {
-  return Object.keys(SUBTYPE_QUESTIONS[kind].subtype.criteria) as Subtype<K>[];
+  const details = DETAIL_QUESTIONS[kind];
+  return Object.keys(
+    'subtype' in details ? details.subtype.criteria : CAMERA_PHOTO_CONTENT,
+  ) as Subtype<K>[];
 }
 
 export const PHOTO_QUALITIES = Object.keys(
-  SUBTYPE_QUESTIONS['camera photo'].quality.criteria,
+  DETAIL_QUESTIONS['camera photo'].quality.criteria,
 ) as PhotoQuality[];
 
 export const SUBTYPE_LABELS: {

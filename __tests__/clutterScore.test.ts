@@ -43,12 +43,12 @@ describe('pickKind', () => {
     ).toBe('document');
   });
 
-  it('a shared image leans graphic', () => {
+  it('a shared photo stays what the model saw', () => {
     const kind = pickKind(
       { 'camera photo': 0.45, graphic: 0.35, screenshot: 0.2 },
       { ...NO_HINTS, sharedFrom: 'WhatsApp' },
     );
-    expect(kind.label).toBe('graphic');
+    expect(kind.label).toBe('camera photo');
   });
 
   it('a camera file name pulls toward camera, but not past a confident model', () => {
@@ -172,6 +172,20 @@ describe('scoreClutter', () => {
     expect(website(400)).toBeGreaterThan(website(60));
     const logit = (p: number) => Math.log(p / (1 - p));
     expect(logit(website(10_000)) - logit(website(10))).toBeCloseTo(AGE_MAX);
+  });
+
+  it('a clear camera photo is not clutter for being old or shared', () => {
+    for (const subtype of ['people', 'pets', 'scenery', 'food', 'things']) {
+      const result = scoreClutter({
+        kind: 'camera photo',
+        subtypeProbabilities: { [subtype]: 1 },
+        qualityProbabilities: { clear: 1 },
+        hints: { ...NO_HINTS, sharedFrom: 'WhatsApp' },
+        ageDays: 3000,
+        sizeBytes: SMALL,
+      });
+      expect(result.isClutter).toBe(false);
+    }
   });
 
   it('gives no reasons that disagree with the verdict', () => {
