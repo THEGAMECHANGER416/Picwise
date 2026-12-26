@@ -74,7 +74,7 @@ The policy link works once `PRIVACY.md` is on `main`.
 
 - **App icon:** [`icon-512.png`](play-store/icon-512.png), 512 × 512 PNG (up to 1 MB). From `icon.svg`, the same drawing as the launcher icon: change both together.
 - **Feature graphic:** [`feature-graphic.png`](play-store/feature-graphic.png), 1024 × 500, no transparency. From `feature-graphic.html`.
-- **Phone screenshots: Not yet.** 2 to 8; at least 4 of 1080 × 1920 or larger are recommended. The long side can be at most 2.3 times the short side. Screenshots are public: only use sample photos we may publish, never private ones.
+- **Phone screenshots:** the five in [`screenshots`](play-store/screenshots), 1080 × 1920, in that order. Real screens of the app with sample pictures (made for this, or CC0 photos from StockSnap); the totals are example numbers, edited in. Never use private photos: screenshots are public.
 
 To render the first two again, run this in `docs/play-store` for each (Chrome needs full paths):
 
