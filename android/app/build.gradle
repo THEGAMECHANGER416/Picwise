@@ -93,7 +93,7 @@ def appVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
 
 /**
  * The Google Play upload key, kept outside the repo: ~/.picwise/signing.properties
- * (or the file PICWISE_SIGNING_FILE points to). See "Releasing" in README.md.
+ * (or the file PICWISE_SIGNING_FILE points to). See "Releasing" in docs/development.md.
  * Without it, release APKs are signed with the debug key, to try them on a
  * phone, and bundles for Google Play are refused.
  */
@@ -112,7 +112,7 @@ if (signingFile.exists()) {
 gradle.taskGraph.whenReady { graph ->
     if (uploadKey == null && graph.hasTask("${project.path}:bundleRelease")) {
         throw new GradleException("No upload key: ${signingFile} not found. " +
-                "Google Play rejects bundles signed with the debug key. See \"Releasing\" in README.md.")
+                "Google Play rejects bundles signed with the debug key. See \"Releasing\" in docs/development.md.")
     }
 }
 
