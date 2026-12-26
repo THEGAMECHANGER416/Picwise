@@ -1,0 +1,6 @@
+<!-- The launcher icon (ic_launcher_foreground.xml) for Google Play: the 72dp a launcher shows of its 108dp canvas. Google rounds the corners. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="18 18 72 72">
+  <rect x="18" y="18" width="72" height="72" fill="#FF6B4A"/>
+  <path d="M43,72 V36 H54 A11,11 0 0 1 54,58 H43" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="71" cy="33" r="3.5" fill="#FFB347"/>
+</svg>

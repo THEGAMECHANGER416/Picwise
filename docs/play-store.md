@@ -70,11 +70,17 @@ The first release of Picwise. Find photo clutter with AI that runs on your phone
 
 The policy link works once `PRIVACY.md` is on `main`.
 
-### Artwork: Not yet
+### Artwork
 
-- **App icon:** 512 × 512 PNG, up to 1 MB.
-- **Feature graphic:** 1024 × 500 JPEG or PNG without transparency.
-- **Phone screenshots:** 2 to 8; at least 4 of 1080 × 1920 or larger are recommended. The long side can be at most 2.3 times the short side. Use sample photos: screenshots are public.
+- **App icon:** [`icon-512.png`](play-store/icon-512.png), 512 × 512 PNG (up to 1 MB). From `icon.svg`, the same drawing as the launcher icon: change both together.
+- **Feature graphic:** [`feature-graphic.png`](play-store/feature-graphic.png), 1024 × 500, no transparency. From `feature-graphic.html`.
+- **Phone screenshots: Not yet.** 2 to 8; at least 4 of 1080 × 1920 or larger are recommended. The long side can be at most 2.3 times the short side. Screenshots are public: only use sample photos we may publish, never private ones.
+
+To render the first two again, run this in `docs/play-store` for each (Chrome needs full paths):
+
+```sh
+chrome --headless=new --hide-scrollbars --allow-file-access-from-files --window-size=1024,500 --screenshot="<full path>/feature-graphic.png" "file:///<full path>/feature-graphic.html"
+```
 
 ## App content
 
