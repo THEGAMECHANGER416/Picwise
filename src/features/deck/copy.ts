@@ -1,3 +1,4 @@
+import { clutterConfig } from '@/config/clutterConfig';
 import type { PauseReason } from '@/features/scan/scanEngine';
 import { formatCount } from '@/lib/format';
 
@@ -35,6 +36,13 @@ export const PAUSE_COPY: Record<PauseReason, PauseCopy> = {
   'enough-ready': {
     short: 'Enough to swipe for now, saving battery',
     long: 'You have plenty to swipe, so the scan is saving your battery. It continues as you swipe, or when you open Picwise while charging.',
+    action: 'Scan anyway',
+  },
+  'enough-checked': {
+    short: 'Taking a break to save battery',
+    long: `The scan takes a break after ${formatCount(
+      clutterConfig.onBattery.pauseAfterChecked,
+    )} photos to save your battery. It continues after you swipe some, or when you open Picwise while charging.`,
     action: 'Scan anyway',
   },
   background: {

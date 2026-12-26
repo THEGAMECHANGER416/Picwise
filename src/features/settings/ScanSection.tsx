@@ -33,7 +33,7 @@ export function ScanSection() {
   return (
     <ListGroup
       title="Clutter scan"
-      footer={`Picwise scans while it's open. To go on while you use other apps, tap “Keep scanning in the background” during a scan. On battery the scan pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe; while charging it checks every photo.`}
+      footer={`Picwise scans while it's open. To go on while you use other apps, tap “Keep scanning in the background” during a scan. On battery the scan pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe, or after checking ${clutterConfig.onBattery.pauseAfterChecked}; while charging it checks every photo.`}
     >
       <ListRow
         icon={BatteryLow}

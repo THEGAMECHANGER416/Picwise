@@ -47,6 +47,7 @@ const CASES: [PauseReason, string][] = [
   ['power-saving', 'Scan anyway'],
   ['low-battery', 'Scan anyway'],
   ['enough-ready', 'Scan anyway'],
+  ['enough-checked', 'Scan anyway'],
   ['error', 'Retry'],
 ];
 

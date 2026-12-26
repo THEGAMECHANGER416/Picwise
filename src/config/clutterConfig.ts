@@ -65,6 +65,11 @@ export interface ClutterConfig {
     readonly pauseWithReady: number;
     /** …and goes on once this few are left. */
     readonly resumeWithReady: number;
+    /**
+     * Also pauses after checking this many photos, for libraries with little
+     * clutter; goes on once a batch is swiped.
+     */
+    readonly pauseAfterChecked: number;
   };
   readonly scan: {
     /** Unplugged at or under this, the scan pauses. */
@@ -97,7 +102,11 @@ export const clutterConfig: ClutterConfig = {
     alwaysNormal: ['people', 'pets', 'id'],
   },
   cores: { max: 2, keepFastestFree: 2 },
-  onBattery: { pauseWithReady: 200, resumeWithReady: 80 },
+  onBattery: {
+    pauseWithReady: 200,
+    resumeWithReady: 80,
+    pauseAfterChecked: 500,
+  },
   scan: {
     lowBatteryPercent: 15,
     maxFailuresInARow: 5,
