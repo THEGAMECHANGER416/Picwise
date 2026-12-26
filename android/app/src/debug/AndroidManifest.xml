@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+      INTERNET is declared in the main manifest (AI model download); debug
+      builds also use it to reach Metro (JS bundle + Fast Refresh).
+    -->
+</manifest>

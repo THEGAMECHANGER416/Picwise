@@ -1,0 +1,85 @@
+diff --git a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateFactory.java b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateFactory.java
+index 4433dcb..7d54138 100644
+--- a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateFactory.java
++++ b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateFactory.java
+@@ -23,26 +23,26 @@ public class VibrateFactory {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+             // API 31+: high-quality Composition primitives with waveform fallbacks
+             // for devices that don't support the specific primitive.
+-            vibrateMap.put("impactLight",    new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_TICK,  0.3f, new VibrateWithDuration(new long[]{0, 20})));
+-            vibrateMap.put("impactMedium",   new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.6f, new VibrateWithDuration(new long[]{0, 40})));
++            vibrateMap.put("impactLight",    new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_TICK,  0.3f, new VibrateWithDuration(new long[]{0, 45})));
++            vibrateMap.put("impactMedium",   new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.6f, new VibrateWithDuration(new long[]{0, 60})));
+             vibrateMap.put("impactHeavy",    new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_THUD,  1.0f, new VibrateWithDuration(new long[]{0, 60})));
+             vibrateMap.put("rigid",          new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.9f, new VibrateWithDuration(new long[]{0, 30})));
+             vibrateMap.put("soft",           new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_TICK,  0.3f, new VibrateWithDuration(new long[]{0, 10})));
+-            vibrateMap.put("selection",      new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_TICK,  0.4f, new VibrateWithDuration(new long[]{0, 10})));
++            vibrateMap.put("selection",      new VibrateWithComposition(VibrationEffect.Composition.PRIMITIVE_TICK,  0.4f, new VibrateWithDuration(new long[]{0, 35})));
+             // Notifications use multi-primitive sequences via waveform
+-            vibrateMap.put("notificationSuccess", new VibrateWithDuration(new long[]{0, 40, 60, 20}));
+-            vibrateMap.put("notificationWarning",  new VibrateWithDuration(new long[]{0, 20, 60, 40}));
++            vibrateMap.put("notificationSuccess", new VibrateWithDuration(new long[]{0, 45, 80, 45}));
++            vibrateMap.put("notificationWarning",  new VibrateWithDuration(new long[]{0, 45, 80, 60}));
+             vibrateMap.put("notificationError",    new VibrateWithDuration(new long[]{0, 20, 40, 30, 40, 40}));
+         } else {
+-            vibrateMap.put("impactLight",    new VibrateWithDuration(new long[]{0, 20}));
+-            vibrateMap.put("impactMedium",   new VibrateWithDuration(new long[]{0, 40}));
++            vibrateMap.put("impactLight",    new VibrateWithDuration(new long[]{0, 45}));
++            vibrateMap.put("impactMedium",   new VibrateWithDuration(new long[]{0, 60}));
+             vibrateMap.put("impactHeavy",    new VibrateWithDuration(new long[]{0, 60}));
+-            vibrateMap.put("notificationSuccess", new VibrateWithDuration(new long[]{0, 40, 60, 20}));
+-            vibrateMap.put("notificationWarning",  new VibrateWithDuration(new long[]{0, 20, 60, 40}));
++            vibrateMap.put("notificationSuccess", new VibrateWithDuration(new long[]{0, 45, 80, 45}));
++            vibrateMap.put("notificationWarning",  new VibrateWithDuration(new long[]{0, 45, 80, 60}));
+             vibrateMap.put("notificationError",    new VibrateWithDuration(new long[]{0, 20, 40, 30, 40, 40}));
+             vibrateMap.put("rigid",   new VibrateWithDuration(new long[]{0, 30}));
+             vibrateMap.put("soft",    new VibrateWithDuration(new long[]{0, 10}));
+-            vibrateMap.put("selection", new VibrateWithDuration(new long[]{0, 10}));
++            vibrateMap.put("selection", new VibrateWithDuration(new long[]{0, 35}));
+         }
+         // Haptic-constant type fallbacks (used when hidden view not available)
+         vibrateMap.put("clockTick",             new VibrateWithDuration(new long[]{0, 15}));
+diff --git a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithComposition.java b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithComposition.java
+index b46a79b..735b383 100644
+--- a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithComposition.java
++++ b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithComposition.java
+@@ -1,5 +1,6 @@
+ package com.mkuczera.haptic.vibrateFactory;
+ 
++import android.media.AudioAttributes;
+ import android.os.Build;
+ import android.os.Vibrator;
+ import android.os.VibrationAttributes;
+@@ -40,7 +41,9 @@ public class VibrateWithComposition implements Vibrate {
+                         .build();
+                     v.vibrate(effect, attrs);
+                 } else {
+-                    v.vibrate(effect);
++                    v.vibrate(effect, new AudioAttributes.Builder()
++                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
++                        .build());
+                 }
+                 return;
+             }
+diff --git a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithDuration.java b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithDuration.java
+index 6eb79f7..fcc6244 100644
+--- a/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithDuration.java
++++ b/node_modules/react-native-haptic-feedback/android/src/main/java/com/mkuczera/haptic/vibrateFactory/VibrateWithDuration.java
+@@ -1,5 +1,6 @@
+ package com.mkuczera.haptic.vibrateFactory;
+ 
++import android.media.AudioAttributes;
+ import android.os.Build;
+ import android.os.Vibrator;
+ import android.os.VibrationAttributes;
+@@ -25,7 +26,9 @@ public class VibrateWithDuration implements Vibrate {
+                         .build();
+                     v.vibrate(effect, attrs);
+                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-                    v.vibrate(VibrationEffect.createWaveform(this.durations, -1));
++                    v.vibrate(VibrationEffect.createWaveform(this.durations, -1), new AudioAttributes.Builder()
++                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
++                        .build());
+                 } else {
+                     v.vibrate(this.durations, -1);
+                 }

@@ -1,0 +1,219 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Alert, View } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
+
+import type { RootStackScreenProps } from '@/app/navigation/types';
+import { useTransitionDone } from '@/app/navigation/useTransitionDone';
+import { Button, EmptyState, Screen, ScreenHeader, toast } from '@/components';
+import { CircleCheck, Trash2, Undo2 } from '@/components/icons';
+import type { RemoveMode } from '@/features/gallery/api/mediaLibrary';
+import { filterExistingPhotos } from '@/features/gallery/api/mediaLibrary';
+import { DeleteSheet } from '@/features/gallery/components/DeleteSheet';
+import {
+  removedMessage,
+  removeWithConfirmation,
+} from '@/features/gallery/removePhotosFlow';
+import {
+  type MarkedPhoto,
+  useDecisionsStore,
+} from '@/features/scan/decisionsStore';
+import { forgetPhotos } from '@/features/scan/forgetPhotos';
+import { formatBytes, formatCount } from '@/lib/format';
+import { haptics } from '@/lib/haptics';
+import { logger } from '@/lib/logger';
+
+import { FreedCelebration } from './components/FreedCelebration';
+import { ReviewGrid } from './components/ReviewGrid';
+
+type Props = RootStackScreenProps<'Review'>;
+
+/**
+ * Everything swiped left, in one place. Tap a photo to keep it after all;
+ * "Delete" sends them all to Android's single system confirmation.
+ */
+export function ReviewScreen({ navigation }: Props) {
+  const markedMap = useDecisionsStore(s => s.marked);
+  const marked = useMemo(
+    () => [...markedMap.values()].sort((a, b) => b.markedAt - a.markedAt),
+    [markedMap],
+  );
+  const totalBytes = useMemo(
+    () => marked.reduce((sum, m) => sum + m.photo.sizeBytes, 0),
+    [marked],
+  );
+
+  const transitionDone = useTransitionDone();
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [freed, setFreed] = useState<{
+    count: number;
+    bytes: number;
+    mode: RemoveMode;
+  } | null>(null);
+  const busyRef = useRef(false);
+
+  const unmark = useCallback((entry: MarkedPhoto) => {
+    haptics.selection();
+    useDecisionsStore.getState().undecide([entry.photo.id]);
+    toast.show('Taken off the list');
+  }, []);
+
+  const keepAll = useCallback(() => {
+    Alert.alert(
+      'Keep all of these?',
+      'They come back in a later batch, so you can swipe them again.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Keep all',
+          onPress: () => {
+            const { undecide, marked: current } = useDecisionsStore.getState();
+            undecide(current.keys());
+          },
+        },
+      ],
+    );
+  }, []);
+
+  const confirm = useCallback(async (mode: RemoveMode) => {
+    setSheetVisible(false);
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const entries = [...useDecisionsStore.getState().marked.values()];
+      // Some may be gone already (deleted in another app): the system
+      // request is all-or-nothing, so ask only for what still exists.
+      let existing: Set<string>;
+      try {
+        existing = await filterExistingPhotos(entries.map(e => e.photo.id));
+      } catch (error) {
+        logger.warn('Review: existence check failed', { error });
+        existing = new Set(entries.map(e => e.photo.id));
+      }
+      const gone = new Set(
+        entries.map(e => e.photo.id).filter(id => !existing.has(id)),
+      );
+      forgetPhotos(gone);
+      const photos = entries
+        .filter(e => existing.has(e.photo.id))
+        .map(e => e.photo);
+      if (photos.length === 0) {
+        return;
+      }
+      const { outcome, count, bytes } = await removeWithConfirmation(
+        photos,
+        mode,
+      );
+      if (outcome !== 'removed') {
+        return; // cancelled: everything stays marked
+      }
+      setFreed({ count, bytes, mode });
+      // Spoken for screen readers; the celebration is visual.
+      toast.show(removedMessage(count, bytes, mode));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  if (freed !== null) {
+    return (
+      <Screen>
+        <FreedCelebration
+          count={freed.count}
+          bytes={freed.bytes}
+          mode={freed.mode}
+          onDone={() => navigation.goBack()}
+        />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen edges={['top', 'left', 'right']}>
+      <View style={styles.header}>
+        <ScreenHeader
+          title="Review"
+          subtitle={
+            marked.length > 0
+              ? `${formatCount(marked.length)} photo${
+                  marked.length === 1 ? '' : 's'
+                } · ${formatBytes(totalBytes)}. Tap one to keep it.`
+              : undefined
+          }
+          right={
+            marked.length > 0 ? (
+              <Button
+                label="Keep all"
+                variant="ghost"
+                size="sm"
+                icon={Undo2}
+                onPress={keepAll}
+              />
+            ) : undefined
+          }
+        />
+      </View>
+      {marked.length === 0 ? (
+        <EmptyState
+          icon={CircleCheck}
+          title="Nothing to delete"
+          message="Photos you swipe left wait here, so you can check them before anything is deleted."
+          action={{
+            label: 'Back to swiping',
+            onPress: () => navigation.goBack(),
+          }}
+        />
+      ) : (
+        <>
+          <ReviewGrid
+            marked={marked}
+            ready={transitionDone}
+            onPressPhoto={unmark}
+          />
+          <View style={styles.footer}>
+            <Button
+              label={`Delete ${formatCount(marked.length)} photo${
+                marked.length === 1 ? '' : 's'
+              } · ${formatBytes(totalBytes)}`}
+              icon={Trash2}
+              variant="danger"
+              size="lg"
+              fullWidth
+              loading={busy}
+              onPress={() => {
+                haptics.warning();
+                setSheetVisible(true);
+              }}
+            />
+          </View>
+        </>
+      )}
+      <DeleteSheet
+        visible={sheetVisible}
+        count={marked.length}
+        totalBytes={totalBytes}
+        onConfirm={confirm}
+        onCancel={() => setSheetVisible(false)}
+      />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create((theme, rt) => ({
+  header: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingBottom: theme.spacing.lg,
+  },
+  footer: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.md,
+    paddingBottom: rt.insets.bottom + theme.spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.border,
+    backgroundColor: theme.colors.background,
+  },
+}));
