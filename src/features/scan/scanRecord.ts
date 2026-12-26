@@ -25,7 +25,7 @@ import type { Photo } from '@/features/gallery/api/mediaLibrary';
  * Bump when what the model is asked (questions.ts) or the model itself
  * changes: older records are then scanned again.
  */
-export const ANALYSIS_VERSION = 1;
+export const ANALYSIS_VERSION = 2;
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -33,7 +33,7 @@ export interface AnalyzedRecord {
   status: 'ok';
   version: number;
   photo: Photo;
-  /** The kind whose subtype question was asked. */
+  /** The kind whose details were asked. */
   kind: ImageKind;
   subtypes: Partial<Record<string, number>>;
   /** Camera photos only. */

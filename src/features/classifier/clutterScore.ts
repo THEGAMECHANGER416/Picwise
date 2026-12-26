@@ -32,8 +32,13 @@ export const KIND_NUDGES: Record<
 > = {
   /** "Screenshot_…" file name or Screenshots album. */
   screenshot: { 'camera photo': 0.25 },
-  /** Came from WhatsApp, Telegram, Downloads… */
-  sharedFrom: { graphic: 2, 'camera photo': 0.5 },
+  /**
+   * Came from WhatsApp, Telegram, Downloads… Says nothing about the kind:
+   * people send each other family photos as much as memes, and any lean here
+   * turned photos of people into "posters". It counts as evidence for clutter
+   * instead (SHARED_WEIGHT).
+   */
+  sharedFrom: {},
   /** Camera album or camera-style file name. */
   camera: { 'camera photo': 2, screenshot: 0.25, graphic: 0.5 },
 };
@@ -91,7 +96,7 @@ export const SUBTYPE_PRIORS: { [K in ImageKind]: Record<Subtype<K>, number> } =
       pets: 0.12,
       scenery: 0.2,
       food: 0.35,
-      things: 0.5,
+      things: 0.35,
     },
     screenshot: {
       chat: 0.65,
@@ -117,9 +122,12 @@ export const SUBTYPE_PRIORS: { [K in ImageKind]: Record<Subtype<K>, number> } =
     },
   };
 
-/** Subtypes whose usefulness fades with time (age adds clutter evidence). */
+/**
+ * Subtypes whose usefulness fades with time (age adds clutter evidence). No
+ * camera photo does: an old one is a memory, whatever it shows.
+ */
 const TIME_SENSITIVE: { [K in ImageKind]: readonly Subtype<K>[] } = {
-  'camera photo': ['things'],
+  'camera photo': [],
   screenshot: ['chat', 'app screen', 'website', 'shopping', 'map'],
   graphic: ['meme', 'social post', 'greeting', 'quote', 'poster'],
   document: ['receipt', 'ticket', 'page'],
@@ -131,7 +139,10 @@ export const AGE_GRACE_DAYS = 90;
 export const AGE_START = 0.4;
 export const AGE_PER_YEAR = 0.4;
 export const AGE_MAX = 1.2;
-/** Evidence for clutter when it came through a messaging app or download. */
+/**
+ * Evidence for clutter when it came through a messaging app or download.
+ * Not for camera photos: those are mostly photos from friends and family.
+ */
 export const SHARED_WEIGHT = 0.5;
 /**
  * Evidence for clutter when a camera photo looks badly taken, times the
@@ -256,7 +267,7 @@ export function scoreClutter(input: ClutterInput): ClutterResult {
       reason: `${describeAge(ageDays)} old`,
     });
   }
-  if (hints.sharedFrom !== null) {
+  if (hints.sharedFrom !== null && kind !== 'camera photo') {
     evidence.push({
       weight: SHARED_WEIGHT,
       reason: `From ${hints.sharedFrom}`,

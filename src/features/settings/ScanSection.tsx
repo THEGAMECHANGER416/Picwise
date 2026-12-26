@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 
 import { ListGroup, ListRow, toast } from '@/components';
-import { BatteryLow, RotateCcw, WandSparkles } from '@/components/icons';
+import { BatteryLow, RotateCcw } from '@/components/icons';
 import { clutterConfig } from '@/config/clutterConfig';
 import { useDecisionsStore } from '@/features/scan/decisionsStore';
 import { formatCount } from '@/lib/format';
@@ -10,8 +10,6 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 
 /** Settings group: how the background clutter scan behaves. */
 export function ScanSection() {
-  const scanInBackground = useSettingsStore(s => s.scanInBackground);
-  const setScanInBackground = useSettingsStore(s => s.setScanInBackground);
   const pauseOnLowBattery = useSettingsStore(s => s.pauseOnLowBattery);
   const setPauseOnLowBattery = useSettingsStore(s => s.setPauseOnLowBattery);
   const keptCount = useDecisionsStore(s => s.kept.size);
@@ -35,14 +33,8 @@ export function ScanSection() {
   return (
     <ListGroup
       title="Clutter scan"
-      footer={`Scanning in the background shows a notification while it works. On battery it pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe; while charging it checks every photo.`}
+      footer={`Picwise scans while it's open. To go on while you use other apps, tap “Keep scanning in the background” during a scan. On battery the scan pauses with ${clutterConfig.onBattery.pauseWithReady} photos ready to swipe; while charging it checks every photo.`}
     >
-      <ListRow
-        icon={WandSparkles}
-        title="Keep scanning when closed"
-        subtitle="Finds clutter while you use other apps"
-        toggle={{ value: scanInBackground, onChange: setScanInBackground }}
-      />
       <ListRow
         icon={BatteryLow}
         title="Pause on low battery"

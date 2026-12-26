@@ -12,6 +12,7 @@ import {
   useNextBatch,
   usePendingFinds,
 } from '../../batch/useFinds';
+import { BackgroundScanButton } from '../BackgroundScanButton';
 import { ScanProgressBar } from '../ScanProgressBar';
 import { ScanSweep } from '../ScanSweep';
 import { Panel } from './Panel';
@@ -45,6 +46,7 @@ export function LiveScanState({ onPause }: { onPause: () => void }) {
         </Text>
         <ScanProgressBar value={ready / target} />
       </View>
+      <BackgroundScanButton centered />
       <Button label="Pause" icon={Pause} variant="ghost" onPress={onPause} />
     </Panel>
   );

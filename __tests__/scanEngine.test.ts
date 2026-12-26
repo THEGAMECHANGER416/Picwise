@@ -9,6 +9,7 @@ import { usePhotoAccessStore } from '@/features/permissions/usePhotoAccess';
 import { useDecisionsStore } from '@/features/scan/decisionsStore';
 import {
   configureScan,
+  keepScanningInBackground,
   pauseScan,
   resetScanEngineForTests,
   resumeScan,
@@ -151,7 +152,7 @@ beforeEach(() => {
   analyze.mockReset().mockResolvedValue(RESULT);
   releaseHold = jest.fn();
   hold.mockReset().mockReturnValue(releaseHold);
-  service.startService.mockClear();
+  service.startService.mockReset().mockResolvedValue(true);
   service.stopService.mockClear();
   service.startKeepAlive.mockClear();
   service.stopKeepAlive.mockClear();
@@ -197,10 +198,8 @@ describe('scan engine', () => {
     ).toEqual(['cam', 'shot']);
 
     // Service, keep-alive and classifier hold wrap the work, and end with it.
-    expect(service.startService).toHaveBeenCalledTimes(1);
-    expect(service.startKeepAlive).toHaveBeenCalledTimes(1);
-    expect(service.stopKeepAlive).toHaveBeenCalled();
-    expect(service.stopService).toHaveBeenCalled();
+    // The background service needs the user's tap.
+    expect(service.startService).not.toHaveBeenCalled();
     expect(releaseHold).toHaveBeenCalled();
   });
 
@@ -257,6 +256,10 @@ describe('scan engine', () => {
     service.updateProgress.mockClear();
     setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
     startScanEngine();
+    analyze.mockImplementationOnce(async () => {
+      await keepScanningInBackground();
+      return RESULT;
+    });
     configureScan({ paths: PATHS, canRead: true });
     await settle();
     const updates = service.updateProgress.mock.calls.map(([p]) => p);
@@ -576,7 +579,6 @@ describe('scan engine', () => {
 
   it('pauses when minimized without the service', async () => {
     setLibrary([photo('a', MARCH)]);
-    service.startService.mockResolvedValueOnce(false); // Android refused
     let finish: (value: Classification) => void = () => undefined;
     analyze.mockImplementationOnce(
       () => new Promise(resolve => (finish = resolve)),
@@ -602,6 +604,85 @@ describe('scan engine', () => {
     listener('active');
     await settle();
     expect(status().phase).toBe('done');
+  });
+
+  describe('in the background', () => {
+    let finish: (value: Classification) => void;
+    const appState = (state: string) =>
+      (
+        (AppState.addEventListener as jest.Mock).mock.calls
+          .filter(([event]) => event === 'change')
+          .pop()![1] as (state: string) => void
+      )(state);
+
+    /** Two photos to scan; the first one is still being analyzed. */
+    beforeEach(async () => {
+      analyze.mockImplementationOnce(
+        () => new Promise(resolve => (finish = resolve)),
+      );
+      setLibrary([photo('a', MARCH), photo('b', MARCH - 1)]);
+      startScanEngine();
+      configureScan({ paths: PATHS, canRead: true });
+      await settle();
+    });
+
+    it('goes on once the user asked for it, for this scan only', async () => {
+      expect(status().background).toBe(false);
+      await keepScanningInBackground();
+      expect(status().background).toBe(true);
+      expect(service.startKeepAlive).toHaveBeenCalledTimes(1);
+
+      appState('background');
+      finish(RESULT);
+      await settle();
+      expect(status()).toMatchObject({ phase: 'done', background: false });
+      expect(service.stopKeepAlive).toHaveBeenCalled();
+      expect(service.stopService).toHaveBeenCalled();
+
+      // New photos: a new scan, without the service.
+      appState('active');
+      setLibrary([...library, photo('c', MARCH)]);
+      libraryChanged();
+      await settle();
+      expect(scannedIds()).toHaveLength(3);
+      expect(service.startService).toHaveBeenCalledTimes(1);
+    });
+
+    it('still starts after the permission dialog covered the app', async () => {
+      analyze.mockImplementationOnce(() => new Promise(() => undefined));
+      appState('background'); // the dialog is up
+      await keepScanningInBackground();
+      expect(service.startService).not.toHaveBeenCalled();
+      finish(RESULT);
+      await settle();
+      expect(status().pauseReason).toBe('background');
+      appState('active');
+      await settle();
+      expect(status()).toMatchObject({ phase: 'scanning', background: true });
+      expect(service.startService).toHaveBeenCalledTimes(1);
+    });
+
+    it('can be asked again when Android refused', async () => {
+      service.startService.mockResolvedValueOnce(false);
+      await keepScanningInBackground();
+      expect(status().background).toBe(false);
+      appState('active');
+      await settle();
+      expect(service.startService).toHaveBeenCalledTimes(1);
+      await keepScanningInBackground();
+      expect(status().background).toBe(true);
+    });
+
+    it('is forgotten when the user pauses', async () => {
+      await keepScanningInBackground();
+      pauseScan();
+      finish(RESULT);
+      await settle();
+      expect(status().background).toBe(false);
+      resumeScan();
+      await settle();
+      expect(service.startService).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('exports the next photo while the current one is analyzed', async () => {
@@ -715,7 +796,6 @@ describe('scan engine', () => {
         pauseReason: 'enough-ready',
       });
       expect(scannedIds()).toHaveLength(pauseWithReady);
-      expect(service.stopService).toHaveBeenCalled();
       expect(releaseHold).toHaveBeenCalled();
 
       swipe(pauseWithReady - resumeWithReady - 1);

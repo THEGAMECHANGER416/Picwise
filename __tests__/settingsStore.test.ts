@@ -30,7 +30,6 @@ describe('useSettingsStore', () => {
       hasCompletedOnboarding: true,
       classifierBackend: 'cpu',
       classifierImageSize: 'small',
-      scanInBackground: true,
       pauseOnLowBattery: true,
     });
   });
@@ -49,7 +48,7 @@ describe('sanitizeSettings', () => {
         hasCompletedOnboarding: true,
         classifierBackend: 'cpu',
         classifierImageSize: 'large',
-        scanInBackground: false,
+        scanInBackground: false, // a setting of older versions
         pauseOnLowBattery: false,
       }),
     ).toEqual({
@@ -57,7 +56,6 @@ describe('sanitizeSettings', () => {
       hasCompletedOnboarding: true,
       classifierBackend: 'cpu',
       classifierImageSize: 'large',
-      scanInBackground: false,
       pauseOnLowBattery: false,
     });
   });
@@ -69,7 +67,6 @@ describe('sanitizeSettings', () => {
         hasCompletedOnboarding: 1,
         classifierBackend: 'npu',
         classifierImageSize: 2048,
-        scanInBackground: 'yes',
         pauseOnLowBattery: 0,
       }),
     ).toEqual({});

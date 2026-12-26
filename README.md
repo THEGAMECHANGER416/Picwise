@@ -187,7 +187,7 @@ The privacy policy is [`PRIVACY.md`](PRIVACY.md). The app (`PrivacyPolicyRow.tsx
 Each release:
 
 1. `npm version patch|minor|major --no-git-tag-version`: Google Play refuses a version it already has.
-2. In `android/`, run `gradlew bundleRelease`. The bundle is `android/app/build/outputs/bundle/release/app-release.aab`.
+2. In `android/`, run `gradlew bundleRelease`. Release builds are shrunk and obfuscated by R8 (`proguard-rules.pro`): try one on a phone first. The bundle is `android/app/build/outputs/bundle/release/app-release.aab`.
 
 Without the key, `assembleRelease` still works, signed with the debug key, and `bundleRelease` refuses. A phone can't switch between the two keys: uninstall the app first, which clears its data.
 
@@ -215,12 +215,12 @@ Two tables live elsewhere on purpose: how likely each kind of photo is to be clu
   - Results are scored once per record and day (`scoreRecord` memo). Cards keep the same objects, and only the parts showing live numbers re-render as each photo is scanned.
 - **Waits** without spinning for photo access, the AI model, a resume, the battery (only while unplugged: power saving on, or ≤ 15%; toggle in Settings) and the foreground. Battery pauses offer _Scan anyway_, which holds until that reason changes (e.g. plugging in, or power saving turning into a low battery).
 - **On battery** (`scanAhead.ts`) the scan works only so far ahead: it pauses with 200 photos ready to swipe and goes on when 80 are left (`onBattery` in `clutterConfig.ts`). Plugged in, it checks everything. _Scan anyway_ holds until the phone is plugged in. Plugging in while the app is closed doesn't start it: Android forbids starting the service from the background.
-- **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So while the scan works:
+- **App minimized:** React Native pauses every JS timer when the activity pauses, unless a headless JS task is running (`JavaTimerManager`). So once the user taps _Keep scanning in the background_:
   1. `ScanService`, a foreground service (type `dataSync`), keeps the process alive with a progress notification that has a Pause action, and holds a wake lock for up to an hour per run, so the scan goes on with the screen off. The notification uses a default-importance channel without sound, so it shows in the status bar. Start and stop are always sent as intents, in order, so a quick stop-then-start can't leave JS believing a service runs. `adb logcat -s PicwiseScan` shows its lifecycle.
   2. A headless task (`PicwiseScanKeepAlive`, registered in `index.js`) runs in the existing JS runtime and keeps timers alive until the scan stops.
   3. The classifier is held (`holdClassifier`), so it isn't freed on backgrounding.
-- The service only starts while the app is visible (Android 12+ forbids otherwise) and stops when the scan is done or paused. It is never restarted after the process dies; the next launch resumes from the stored results. If Android refuses or times it out, or _Keep scanning when closed_ is off, the scan pauses while minimized.
-- `POST_NOTIFICATIONS` is asked once, the first time a scan starts. If denied, the scan still runs with a hidden notification.
+- The service only ever starts from that tap, and lasts for that one scan: Google Play accepts `dataSync` for local work only when the user starts it. The app must be visible (Android 12+) and stops when the scan is done or paused. It is never restarted after the process dies; the next launch resumes from the stored results. Without the service (not asked for, refused or timed out), the scan pauses while minimized.
+- `POST_NOTIFICATIONS` is asked once, the first time that button is tapped. If denied, the scan still runs with a hidden notification.
 
 ## Deleting photos
 

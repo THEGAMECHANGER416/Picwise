@@ -2,7 +2,7 @@
 
 Effective 25 December 2026
 
-This policy covers the Picwise app for Android, made by the developer of Picwise ("we").
+This policy covers the Picwise app for Android, made by Archit Kohli ("we").
 
 **In short:** Picwise looks at your photos on your phone only. We don't collect, receive, sell or share any of your data. There are no accounts, ads, analytics or tracking.
 
@@ -25,7 +25,7 @@ If you open this policy from the app, your browser loads it from GitHub, under [
 ## Other permissions
 
 - **Notifications:** to show the progress of a scan.
-- **Running in the background and keeping the phone awake:** to continue a scan while the app is minimized or the screen is off. You can turn this off in Picwise's settings.
+- **Running in the background and keeping the phone awake:** to continue a scan while the app is minimized or the screen is off, only when you ask for it.
 
 ## Keeping and deleting your data
 
