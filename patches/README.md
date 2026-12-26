@@ -16,7 +16,14 @@ Document each new one here: the patch, why, and when to remove it.
   Native code: changing it needs `npm run android`. Remove once upstream's
   fallbacks can be felt on such phones.
 
-## Pinned pre-releases (no patch, but pinned exactly on purpose)
+- **`llama.rn` 0.13.0-rc.12**: `decide()` keeps the last image's encoding (about
+  1 MB, freed with the vision model) and reuses it when the next question is
+  about the same file. Upstream runs the vision encoder again for every
+  question, and we ask two per photo. The answers are the same. C++ only
+  (`rn-decision.*`, `rn-llama.*`), and it needs the build from source (see
+  below). Remove once upstream reuses encoded images across `decide()` calls.
+
+## Pinned pre-releases (pinned exactly on purpose)
 
 - **`llama.rn` 0.13.0-rc.12**: the on-device classifier needs `LlamaContext.decide()`
   with the `lfm3-d1` decision type (LiquidAI d1-2B), which only exists in the

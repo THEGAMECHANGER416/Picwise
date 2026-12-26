@@ -807,6 +807,28 @@ describe('scan engine', () => {
       expect(scannedIds()).toHaveLength(shots.length);
     });
 
+    it('also pauses after many photos, until some are swiped', async () => {
+      jest.replaceProperty(clutterConfig, 'onBattery', {
+        pauseWithReady: 1_000,
+        resumeWithReady: 900,
+        pauseAfterChecked: pauseWithReady + 2,
+      });
+      resumeScan();
+      await settleAll();
+      expect(status()).toMatchObject({
+        phase: 'paused',
+        pauseReason: 'enough-checked',
+      });
+      expect(scannedIds()).toHaveLength(pauseWithReady + 2);
+
+      swipe(clutterConfig.batch.size - 1);
+      await settle();
+      expect(status().pauseReason).toBe('enough-checked');
+      swipe(1);
+      await settleAll();
+      expect(status().phase).toBe('done');
+    });
+
     it('checks everything once plugged in', async () => {
       powerListener()({ ...BATTERY, charging: true });
       await settleAll();

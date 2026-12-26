@@ -38,6 +38,10 @@ describe('clutterConfig has values that make sense', () => {
     // It must go on before the user runs out of cards for a batch.
     expect(resumeWithReady).toBeGreaterThanOrEqual(batch.size);
     expect(pauseWithReady).toBeGreaterThan(resumeWithReady);
+    // Room to fill a batch even when only some of the photos are clutter.
+    expect(clutterConfig.onBattery.pauseAfterChecked).toBeGreaterThanOrEqual(
+      batch.size * 5,
+    );
   });
 
   it('scan limits', () => {

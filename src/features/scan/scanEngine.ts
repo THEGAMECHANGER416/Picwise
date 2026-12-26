@@ -267,6 +267,7 @@ async function scanOne(photo: Photo) {
     return;
   }
   const prepared = prefetcher.take(photo);
+  ahead.photoChecked(); // also a failing one: it costs battery too
   crashGuard.enter(photo);
   prefetcher.start(library.after(photo));
   try {
@@ -404,8 +405,16 @@ export function startScanEngine(): void {
   });
   // Swiping makes room for more cards.
   teardown.push(
-    useDecisionsStore.subscribe(() => {
-      if (useScanStatus.getState().pauseReason === 'enough-ready') {
+    useDecisionsStore.subscribe((state, previous) => {
+      const decided =
+        state.kept.size +
+        state.marked.size -
+        (previous.kept.size + previous.marked.size);
+      if (decided > 0) {
+        ahead.photosSwiped(decided);
+      }
+      const { pauseReason } = useScanStatus.getState();
+      if (pauseReason === 'enough-ready' || pauseReason === 'enough-checked') {
         wake();
       }
     }),

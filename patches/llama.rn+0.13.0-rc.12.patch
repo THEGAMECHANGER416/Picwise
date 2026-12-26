@@ -1,0 +1,170 @@
+diff --git a/node_modules/llama.rn/cpp/rn-decision.cpp b/node_modules/llama.rn/cpp/rn-decision.cpp
+index bfa4863..e44a454 100644
+--- a/node_modules/llama.rn/cpp/rn-decision.cpp
++++ b/node_modules/llama.rn/cpp/rn-decision.cpp
+@@ -2627,7 +2627,7 @@ static std::vector<const mtmd_input_chunk *> decision_flatten(const std::vector<
+ 
+ // Add chunks to a batch from position n_past, the media as embeddings next to the text
+ // (llama-server: add_prompt_mixed). The batch only points at the embeddings, embds keeps them
+-// until it is decoded.
++// until it is decoded. encoded: the embeddings of every media chunk, if they are known already.
+ static void decision_add_chunks_mixed(
+         mtmd_context * mctx,
+         llama_context * ctx,
+@@ -2636,11 +2636,13 @@ static void decision_add_chunks_mixed(
+         bool output,
+         common_batch & batch,
+         std::vector<std::vector<float>> & embds,
+-        llama_pos & n_past) {
++        llama_pos & n_past,
++        const std::vector<std::vector<float>> * encoded = nullptr) {
+     const int32_t n_embd   = llama_model_n_embd_inp(llama_get_model(ctx));
+     const bool    is_mrope = mtmd_decode_use_mrope(mctx);
+ 
+     mtmd::batch_ptr mbatch;
++    size_t i_media = 0;
+     for (size_t i = 0; i < chunks.size(); i++) {
+         const mtmd_input_chunk * chunk = chunks[i];
+         const size_t n_tokens = mtmd_input_chunk_get_n_tokens(chunk);
+@@ -2654,7 +2656,9 @@ static void decision_add_chunks_mixed(
+         }
+ 
+         // encoded with the media chunks that follow it, as llama-server does (encode_mtmd_chunk)
+-        const float * out = mbatch ? mtmd_batch_get_output_embd(mbatch.get(), chunk) : nullptr;
++        const float * out = encoded ? (*encoded)[i_media].data()
++                          : mbatch  ? mtmd_batch_get_output_embd(mbatch.get(), chunk) : nullptr;
++        i_media++;
+         if (out == nullptr) {
+             mbatch.reset(mtmd_batch_init(mctx));
+             GGML_ASSERT(mtmd_batch_add_chunk(mbatch.get(), chunk) == 0);
+@@ -2691,6 +2695,22 @@ static void decision_add_chunks_mixed(
+     }
+ }
+ 
++// What identifies the media of a prompt, empty if a chunk has no id (nothing can be reused then)
++static std::vector<std::pair<std::string, size_t>> decision_media_key(const std::vector<const mtmd_input_chunk *> & chunks) {
++    std::vector<std::pair<std::string, size_t>> key;
++    for (const mtmd_input_chunk * chunk : chunks) {
++        if (mtmd_input_chunk_get_type(chunk) == MTMD_INPUT_CHUNK_TYPE_TEXT) {
++            continue;
++        }
++        const char * id = mtmd_input_chunk_get_id(chunk);
++        if (id == nullptr || id[0] == '\0') {
++            return {};
++        }
++        key.emplace_back(id, mtmd_input_chunk_get_n_tokens(chunk));
++    }
++    return key;
++}
++
+ // Evaluate a prompt with media in one batch from the start of the sequence, the media as embeddings
+ // next to the text (llama-server: add_prompt_mixed). A model without memory, or with non-causal
+ // attention, must see the whole prompt at once. Every entry is an output, batch index = prompt position.
+@@ -2698,7 +2718,8 @@ static void decision_eval_mixed(
+         mtmd_context * mctx,
+         llama_context * ctx,
+         llama_seq_id seq_id,
+-        const llama_rn_decision_prompt & prompt) {
++        const llama_rn_decision_prompt & prompt,
++        llama_rn_decision_media * kept) {
+     GGML_ASSERT(mctx != nullptr && prompt.media);
+     const size_t n_total = prompt.n_tokens();
+     if (n_total > (size_t) llama_n_batch(ctx)) {
+@@ -2714,7 +2735,14 @@ static void decision_eval_mixed(
+     std::vector<std::vector<float>> embds;
+     common_batch batch(ctx);
+     llama_pos n_past = 0;
+-    decision_add_chunks_mixed(mctx, ctx, seq_id, decision_flatten({prompt.media}), true, batch, embds, n_past);
++    const auto chunks = decision_flatten({prompt.media});
++    const auto key    = decision_media_key(chunks);
++    const bool known  = kept != nullptr && !key.empty() && kept->key == key;
++    decision_add_chunks_mixed(mctx, ctx, seq_id, chunks, true, batch, embds, n_past, known ? &kept->embds : nullptr);
++    if (kept != nullptr && !known) {
++        kept->key   = key;
++        kept->embds = embds;
++    }
+ 
+     // the decision order covers the text after the media, the media have none
+     for (size_t j = 0; j < prompt.tokens.size(); j++) {
+@@ -3045,7 +3073,7 @@ std::vector<float> llama_rn_decision_eval(
+ 
+     if (prompt.media) {
+         cache.clear();
+-        decision_eval_mixed(mctx, ctx, seq_id, prompt);
++        decision_eval_mixed(mctx, ctx, seq_id, prompt, cache.media);
+         return decision_read_outputs(ctx, seq_id, prompt, prompt.n_tokens(), 0);
+     }
+ 
+diff --git a/node_modules/llama.rn/cpp/rn-decision.h b/node_modules/llama.rn/cpp/rn-decision.h
+index 1783698..72f2c6c 100644
+--- a/node_modules/llama.rn/cpp/rn-decision.h
++++ b/node_modules/llama.rn/cpp/rn-decision.h
+@@ -370,11 +370,27 @@ private:
+     common_json format_answer(const llama_rn_decision_question & question, const std::vector<std::vector<float>> & scores, bool has_media) const;
+ };
+ 
++// The media of the last prompt, encoded. The next question about the same image (another prompt, or
++// another request) reads these instead of running the vision encoder again.
++struct llama_rn_decision_media {
++    // id (hash of the file) and token count of every media chunk of the prompt, in order: the tiles
++    // of one image share an id, so only the whole list says which embeddings these are
++    std::vector<std::pair<std::string, size_t>> key;
++    std::vector<std::vector<float>>             embds;
++
++    void clear() {
++        key.clear();
++        embds.clear();
++    }
++};
++
+ // What a sequence holds from the previous prompt, so that the next one evaluates only what
+ // differs from it. Empty for a cleared sequence.
+ struct llama_rn_decision_cache {
+     std::vector<llama_token>                        tokens; // a text prompt
+     std::vector<std::shared_ptr<mtmd_input_chunks>> chunks; // a prompt with images
++    // where encoded media are kept, if anywhere; not part of the sequence, clear() leaves it
++    llama_rn_decision_media *                       media = nullptr;
+ 
+     void clear() {
+         tokens.clear();
+diff --git a/node_modules/llama.rn/cpp/rn-llama.cpp b/node_modules/llama.rn/cpp/rn-llama.cpp
+index 24b402e..ceacce0 100644
+--- a/node_modules/llama.rn/cpp/rn-llama.cpp
++++ b/node_modules/llama.rn/cpp/rn-llama.cpp
+@@ -733,6 +733,7 @@ json llama_rn_context::decide(const json & body) {
+ 
+     std::vector<std::vector<float>> scores;
+     llama_rn_decision_cache cache;
++    cache.media = &decision_media;
+     try {
+         for (const auto & prompt : prompts) {
+             scores.push_back(llama_rn_decision_eval(ctx, 0, prompt, cache, mctx));
+@@ -927,6 +928,7 @@ std::vector<common_adapter_lora_info> llama_rn_context::getLoadedLoraAdapters()
+ }
+ 
+ bool llama_rn_context::initMultimodal(const std::string &mmproj_path, bool use_gpu, int image_min_tokens, int image_max_tokens) {
++    decision_media.clear();
+     try {
+         mtmd_wrapper = new llama_rn_context_mtmd(mmproj_path, use_gpu, model, ctx, params, has_multimodal, params, image_min_tokens, image_max_tokens);
+         return true;
+@@ -955,6 +957,7 @@ bool llama_rn_context::isMultimodalSupportAudio() const {
+ }
+ 
+ void llama_rn_context::releaseMultimodal() {
++    decision_media.clear();
+     if (mtmd_wrapper != nullptr) {
+         delete mtmd_wrapper;
+         mtmd_wrapper = nullptr;
+diff --git a/node_modules/llama.rn/cpp/rn-llama.h b/node_modules/llama.rn/cpp/rn-llama.h
+index a3bea02..356fa16 100644
+--- a/node_modules/llama.rn/cpp/rn-llama.h
++++ b/node_modules/llama.rn/cpp/rn-llama.h
+@@ -224,6 +224,8 @@ struct llama_rn_context {
+ 
+     // Typed decision models, see rn-decision.h
+     llama_rn_decision_context decision;
++    // the last image decide() read, valid as long as the multimodal context
++    llama_rn_decision_media decision_media;
+     // false if the model only answers decisions (it runs in embedding mode)
+     bool canGenerateText() const;
+     // TypeSafe /v1/systemone request in, response out; runs on the completion's sequence, which starts over
